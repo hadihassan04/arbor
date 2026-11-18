@@ -5,11 +5,25 @@ public struct PaneViewState: Codable, Equatable, Sendable {
     public var sort: FileSortOrder
     public var filterText: String
     public var isFilterVisible: Bool
+    /// Selecting a single file opens/updates the pane's linked preview.
+    public var autoPreview: Bool
 
-    public init(sort: FileSortOrder = FileSortOrder(), filterText: String = "", isFilterVisible: Bool = false) {
+    public init(sort: FileSortOrder = FileSortOrder(), filterText: String = "", isFilterVisible: Bool = false,
+                autoPreview: Bool = false) {
         self.sort = sort
         self.filterText = filterText
         self.isFilterVisible = isFilterVisible
+        self.autoPreview = autoPreview
+    }
+
+    private enum CodingKeys: String, CodingKey { case sort, filterText, isFilterVisible, autoPreview }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sort = try c.decode(FileSortOrder.self, forKey: .sort)
+        filterText = try c.decode(String.self, forKey: .filterText)
+        isFilterVisible = try c.decode(Bool.self, forKey: .isFilterVisible)
+        autoPreview = try c.decodeIfPresent(Bool.self, forKey: .autoPreview) ?? false
     }
 }
 

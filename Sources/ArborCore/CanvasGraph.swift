@@ -6,6 +6,12 @@ public struct PaneID: Hashable, Codable, Sendable, CustomStringConvertible {
     public var description: String { String(raw.uuidString.prefix(8)) }
 }
 
+/// What a pane shows: a folder listing, or a preview of one file.
+public enum PaneKind: String, Codable, Sendable {
+    case folder
+    case preview
+}
+
 public struct PaneNode: Identifiable, Hashable, Codable, Sendable {
     public let id: PaneID
     public var url: URL
@@ -15,13 +21,30 @@ public struct PaneNode: Identifiable, Hashable, Codable, Sendable {
     public var branch: Int
     /// Pinned panes survive when a sibling is opened by a plain click.
     public var isPinned: Bool
+    /// Folder pane or file preview. Preview panes never have children.
+    public var kind: PaneKind
 
-    public init(id: PaneID = PaneID(), url: URL, parent: PaneID?, branch: Int, isPinned: Bool) {
+    public init(id: PaneID = PaneID(), url: URL, parent: PaneID?, branch: Int, isPinned: Bool,
+                kind: PaneKind = .folder) {
         self.id = id
         self.url = url
         self.parent = parent
         self.branch = branch
         self.isPinned = isPinned
+        self.kind = kind
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, url, parent, branch, isPinned, kind }
+
+    /// `kind` is optional on disk: workspaces saved before previews existed only had folders.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(PaneID.self, forKey: .id)
+        url = try c.decode(URL.self, forKey: .url)
+        parent = try c.decodeIfPresent(PaneID.self, forKey: .parent)
+        branch = try c.decode(Int.self, forKey: .branch)
+        isPinned = try c.decode(Bool.self, forKey: .isPinned)
+        kind = try c.decodeIfPresent(PaneKind.self, forKey: .kind) ?? .folder
     }
 }
 
@@ -74,7 +97,7 @@ public struct CanvasGraph: Codable, Equatable, Sendable {
     /// - A pinned open (⌘-click) keeps existing siblings and adds a new branch.
     @discardableResult
     public mutating func openChild(_ url: URL, from parent: PaneID, pin: Bool = false) -> PaneID? {
-        guard let p = nodes[parent] else { return nil }
+        guard let p = nodes[parent], p.kind == .folder else { return nil }
         if let existing = child(of: parent, showing: url) {
             if pin { nodes[existing]?.isPinned = true }
             return existing
@@ -84,16 +107,50 @@ public struct CanvasGraph: Codable, Equatable, Sendable {
                 close(sibling)
             }
         }
-        let branch: Int
-        if p.parent == nil {
-            nextBranch += 1
-            branch = nextBranch
-        } else {
-            branch = p.branch
-        }
-        let node = PaneNode(url: url, parent: parent, branch: branch, isPinned: pin)
+        let node = PaneNode(url: url, parent: parent, branch: branchForChild(of: p), isPinned: pin)
         insert(node)
         return node.id
+    }
+
+    /// Preview panes opened from `parent`, in opening order.
+    public func previews(of parent: PaneID) -> [PaneID] {
+        children(of: parent).filter { nodes[$0]?.kind == .preview }
+    }
+
+    /// The unpinned preview of `parent` (there is at most one), which follows the selection.
+    public func previewChild(of parent: PaneID) -> PaneID? {
+        previews(of: parent).first { nodes[$0]?.isPinned == false }
+    }
+
+    /// Shows `file` in a preview pane linked to the folder pane `parent`.
+    /// - If a preview of that file is already open there, returns it (pinning it if `pin`).
+    /// - A plain open (`pin == false`) re-targets the parent's unpinned preview, so moving
+    ///   through files updates one pane; it creates the preview if there is none.
+    /// - A pinned open adds a new pinned preview and leaves the others alone.
+    /// Returns nil if `parent` is missing or is itself a preview.
+    @discardableResult
+    public mutating func openPreview(_ file: URL, from parent: PaneID, pin: Bool = false) -> PaneID? {
+        guard let p = nodes[parent], p.kind == .folder else { return nil }
+        let target = file.standardizedFileURL
+        let existing = previews(of: parent)
+        if let same = existing.first(where: { nodes[$0]?.url.standardizedFileURL == target }) {
+            if pin { nodes[same]?.isPinned = true }
+            return same
+        }
+        if !pin, let reusable = previewChild(of: parent) {
+            nodes[reusable]?.url = file
+            return reusable
+        }
+        let node = PaneNode(url: file, parent: parent, branch: branchForChild(of: p), isPinned: pin, kind: .preview)
+        insert(node)
+        return node.id
+    }
+
+    /// Children of a root start new branches; deeper panes inherit their parent's branch.
+    private mutating func branchForChild(of parent: PaneNode) -> Int {
+        guard parent.parent == nil else { return parent.branch }
+        nextBranch += 1
+        return nextBranch
     }
 
     /// Closes a pane and everything opened from it.
