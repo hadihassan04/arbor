@@ -3,8 +3,10 @@ import ArborCore
 import SwiftUI
 
 struct ContentView: View {
-    @ViewState private var model = CanvasModel()
+    @StateObject private var holder = ModelHolder()
     @ViewState private var canvasSize: CGSize = .zero
+
+    private var model: CanvasModel { holder.model }
 
     var body: some View {
         NavigationSplitView {
@@ -18,7 +20,9 @@ struct ContentView: View {
             }
             .navigationTitle(model.active?.title ?? "Arbor")
             .toolbar { toolbar }
+            .searchable(text: Bindable(model).searchText, placement: .toolbar, prompt: "Search")
         }
+        .background(WindowReader(holder: holder))
         .focusedSceneValue(\.canvasModel, model)
         .focusedSceneValue(\.canvasSize, canvasSize)
     }
@@ -40,7 +44,7 @@ struct ContentView: View {
                 Button { model.zoomIn() } label: { Label("Zoom In", systemImage: "plus") }
             }
 
-            Toggle(isOn: $model.showHidden) {
+            Toggle(isOn: Bindable(model).showHidden) {
                 Label("Show Hidden Files", systemImage: model.showHidden ? "eye" : "eye.slash")
             }
             .help("Show hidden files")

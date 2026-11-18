@@ -15,6 +15,31 @@
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>org.arbor.Arbor.open</string>
+			<key>CFBundleURLSchemes</key><array><string>arbor</string></array>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Folder</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>public.folder</string></array>
+		</dict>
+	</array>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key><dict><key>default</key><string>Open in Arbor</string></dict>
+			<key>NSMessage</key><string>openInArbor</string>
+			<key>NSPortName</key><string>Arbor</string>
+			<key>NSSendFileTypes</key><array><string>public.folder</string></array>
+		</dict>
+	</array>
 	<key>NSHumanReadableCopyright</key><string>MIT License. Arbor contributors.</string>
 </dict>
 </plist>

@@ -53,11 +53,40 @@ enum SidebarSources {
 
 struct SidebarView: View {
     let model: CanvasModel
+    private let library = WorkspaceLibrary.shared
     @ViewState private var favorites = SidebarSources.favorites()
     @ViewState private var locations = SidebarSources.locations()
 
     var body: some View {
         List {
+            Section("Workspaces") {
+                ForEach(library.items) { ws in
+                    Label(ws.name, systemImage: "square.stack.3d.up")
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.restore(ws) }
+                        .help("Restore \(ws.name)")
+                        .contextMenu {
+                            Button("Restore") { model.restore(ws) }
+                            Button("Rename…") {
+                                if let n = promptForName(title: "Rename Workspace", message: "", initial: ws.name, confirm: "Rename") {
+                                    library.rename(ws.id, to: n)
+                                }
+                            }
+                            Button("Replace with Current Canvas") {
+                                var snap = model.snapshot(name: ws.name, id: ws.id)
+                                snap.date = Date()
+                                library.delete(ws.id)
+                                library.add(snap)
+                            }
+                            Divider()
+                            Button("Delete", role: .destructive) { library.delete(ws.id) }
+                        }
+                }
+                Button { saveCurrent() } label: { Label("Save Current Workspace…", systemImage: "square.and.arrow.down") }
+                    .buttonStyle(.borderless)
+                Button { model.newWorkspace() } label: { Label("New Workspace", systemImage: "plus.square") }
+                    .buttonStyle(.borderless)
+            }
             Section("Open") {
                 ForEach(model.graph.roots, id: \.self) { root in
                     if let pane = model.panes[root] {
@@ -87,6 +116,13 @@ struct SidebarView: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
             locations = SidebarSources.locations()
         }
+    }
+
+    private func saveCurrent() {
+        guard let name = promptForName(title: "Save Workspace", message: "Name for the current canvas:",
+                                       initial: model.workspaceName ?? "") else { return }
+        library.add(model.snapshot(name: name))
+        model.workspaceName = name
     }
 
     private func row(_ loc: SidebarLocation) -> some View {

@@ -11,15 +11,35 @@ struct ArborApp: App {
                 .frame(minWidth: 720, minHeight: 480)
         }
         .windowToolbarStyle(.unified(showsTitle: true))
+        .handlesExternalEvents(matching: [])
         .commands { ArborCommands() }
+
+        Settings { SettingsView() }
     }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let services = ServicesProvider()
+    private var saveTimer: Timer?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when launched as a bare executable (`swift run`) rather than a bundle.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        NSApp.servicesProvider = services
+        NSUpdateDynamicServices()
+        saveTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
+            MainActor.assumeIsolated { AppRouter.shared.saveSession() }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AppRouter.shared.saveSession()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        AppRouter.shared.open(urls)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

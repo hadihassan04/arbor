@@ -3,15 +3,19 @@ import ArborCore
 import Observation
 import SwiftUI
 
-/// Layout metrics shared by the canvas and panes.
+/// Layout metrics shared by the canvas and panes. Values that the user can change
+/// in Settings are read from UserDefaults on each access.
 enum Metrics {
-    static let paneWidth: CGFloat = 420
+    static var paneWidth: CGFloat { CGFloat(AppSettings.double(.paneWidth, default: 420)) }
     static let headerHeight: CGFloat = 36
     static let columnHeaderHeight: CGFloat = 24
-    static let rowHeight: CGFloat = 22
+    static var rowHeight: CGFloat { RowDensity.current.rowHeight }
     static let minRows = 3
     static let maxRows = 16
     static let filterHeight: CGFloat = 28
+    /// Branch connector stroke width (CanvasView should use this instead of a literal).
+    static var lineWidth: CGFloat { CGFloat(AppSettings.double(.lineWidth, default: 2.5)) }
+    static var branchColorsEnabled: Bool { AppSettings.bool(.branchColors, default: true) }
 }
 
 @MainActor @Observable
@@ -26,10 +30,79 @@ final class CanvasModel {
         didSet { panes.values.forEach { $0.showHidden = showHidden } }
     }
 
+    /// Text of the toolbar search field. Stored only; the index engine is wired by the lead.
+    var searchText = ""
+    /// Name of the saved workspace this canvas was restored from, if any.
+    var workspaceName: String?
+    /// Bumped when appearance settings change so layout-dependent views re-evaluate.
+    private(set) var settingsRevision = 0
+    @ObservationIgnored private var settingsObserver: NSObjectProtocol?
+
     let layoutEngine = TreeLayout()
 
     init(start: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        showHidden = AppSettings.bool(.showHiddenByDefault, default: false)
         openRoot(start, replacing: true)
+        observeSettings()
+    }
+
+    init(snapshot: WorkspaceSnapshot) {
+        restore(snapshot)
+        observeSettings()
+    }
+
+    private func observeSettings() {
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.settingsRevision &+= 1 }
+        }
+    }
+
+    // MARK: Workspaces
+
+    func snapshot(name: String = "Untitled", id: UUID = UUID()) -> WorkspaceSnapshot {
+        let entries = graph.order.compactMap { pid -> WorkspaceSnapshot.PaneEntry? in
+            guard let p = panes[pid] else { return nil }
+            return .init(id: pid, state: PaneViewState(sort: p.sort, filterText: p.filterText,
+                                                       isFilterVisible: p.isFilterVisible))
+        }
+        return WorkspaceSnapshot(id: id, name: name, graph: graph, panes: entries,
+                                 zoom: Double(zoom), offsetX: Double(offset.width), offsetY: Double(offset.height),
+                                 showHidden: showHidden, activePane: activePane)
+    }
+
+    /// Replaces the canvas with `snap`, recreating a PaneState for every node.
+    /// Folders that no longer exist are dropped (with their subtrees).
+    func restore(_ snap: WorkspaceSnapshot) {
+        var g = snap.graph
+        for id in g.order where g[id] != nil {
+            if g[id].map({ !FileManager.default.fileExists(atPath: $0.url.path) }) == true { g.close(id) }
+        }
+        graph = g
+        showHidden = snap.showHidden
+        panes = [:]
+        for id in graph.order {
+            guard let node = graph[id] else { continue }
+            let p = PaneState(id: id, url: node.url, showHidden: snap.showHidden)
+            let st = snap.state(for: id)
+            p.sort = st.sort
+            p.filterText = st.filterText
+            p.isFilterVisible = st.isFilterVisible
+            panes[id] = p
+        }
+        zoom = min(max(CGFloat(snap.zoom), Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+        offset = CGSize(width: snap.offsetX, height: snap.offsetY)
+        activePane = snap.activePane.flatMap { graph[$0] != nil ? $0 : nil } ?? graph.roots.first
+        workspaceName = snap.name
+        if graph.count == 0 { openRoot(FileManager.default.homeDirectoryForCurrentUser, replacing: true) }
+    }
+
+    /// Resets to a single root at the user's configured start folder.
+    func newWorkspace() {
+        workspaceName = nil
+        zoom = 1
+        openRoot(AppSettings.startFolder(), replacing: true)
     }
 
     // MARK: Graph
@@ -90,6 +163,7 @@ final class CanvasModel {
     // MARK: Layout
 
     func paneSize(_ id: PaneID) -> CGSize {
+        _ = settingsRevision
         let count = panes[id]?.visibleItems.count ?? 0
         let rows = min(max(count, Metrics.minRows), Metrics.maxRows)
         var h = Metrics.headerHeight + Metrics.columnHeaderHeight + CGFloat(rows) * Metrics.rowHeight + 6
@@ -140,6 +214,7 @@ final class CanvasModel {
     }
 
     func branchColor(_ branch: Int) -> Color {
+        guard Metrics.branchColorsEnabled else { return Color.secondary }
         let c = BranchPalette.color(for: branch)
         return Color(.sRGB, red: c.r, green: c.g, blue: c.b)
     }
