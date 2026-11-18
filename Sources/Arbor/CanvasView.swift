@@ -5,6 +5,11 @@ import SwiftUI
 /// The infinite canvas: dotted background, branch lines and floating panes.
 /// Pan by dragging empty space or two-finger scrolling over empty space;
 /// zoom by pinching, ⌘-scrolling, or ⌘+ / ⌘−.
+///
+/// Performance notes: the background (dots + branch lines) is one viewport-sized
+/// Canvas drawn in screen space, so its cost doesn't grow with zoom or graph size.
+/// Panes live in an `Equatable` layer that is only re-evaluated when the layout
+/// changes, and is merely transformed (scale + offset) while zooming/panning.
 struct CanvasView: View {
     let model: CanvasModel
     @Binding var viewSize: CGSize
@@ -16,26 +21,19 @@ struct CanvasView: View {
         GeometryReader { geo in
             let frames = model.frames
             ZStack(alignment: .topLeading) {
-                DotGrid(zoom: model.zoom, offset: model.offset)
-                    .contentShape(Rectangle())
-                    .gesture(panGesture)
-                    .onTapGesture { model.active?.selection = [] }
+                CanvasBackground(
+                    zoom: model.zoom,
+                    offset: model.offset,
+                    connectors: model.connectors(frames: frames)
+                )
+                .contentShape(Rectangle())
+                .gesture(panGesture)
+                .onTapGesture { model.active?.selection = [] }
 
-                ZStack(alignment: .topLeading) {
-                    BranchLines(connectors: model.connectors(frames: frames),
-                                size: TreeLayout.bounds(frames).size)
-                        .allowsHitTesting(false)
-                    ForEach(model.graph.order, id: \.self) { id in
-                        if let pane = model.panes[id], let f = frames[id] {
-                            PaneView(model: model, pane: pane)
-                                .frame(width: f.width, height: f.height)
-                                .offset(x: f.minX, y: f.minY)
-                                .animation(.smooth(duration: 0.25), value: f)
-                        }
-                    }
-                }
-                .scaleEffect(model.zoom, anchor: .topLeading)
-                .offset(model.offset)
+                PaneLayer(model: model, frames: frames, order: model.graph.order)
+                    .equatable()
+                    .scaleEffect(model.zoom, anchor: .topLeading)
+                    .offset(model.offset)
             }
             .clipped()
             .gesture(magnifyGesture)
@@ -72,53 +70,90 @@ struct CanvasView: View {
     }
 }
 
-/// Dots that scale and move with the canvas.
-struct DotGrid: View {
+/// All panes, positioned in canvas coordinates. Equatable so zoom/pan changes
+/// in the parent don't re-run this body; only layout changes do.
+struct PaneLayer: View, Equatable {
+    let model: CanvasModel
+    let frames: [PaneID: CGRect]
+    let order: [PaneID]
+
+    nonisolated static func == (a: PaneLayer, b: PaneLayer) -> Bool {
+        a.model === b.model && a.frames == b.frames && a.order == b.order
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(order, id: \.self) { id in
+                if let pane = model.panes[id], let f = frames[id] {
+                    PaneView(model: model, pane: pane)
+                        .frame(width: f.width, height: f.height)
+                        .offset(x: f.minX, y: f.minY)
+                        .animation(.smooth(duration: 0.25), value: f)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// Dots and branch lines, drawn in screen space at viewport size.
+struct CanvasBackground: View {
     let zoom: CGFloat
     let offset: CGSize
+    let connectors: [CanvasModel.Connector]
 
     var body: some View {
         Canvas { ctx, size in
-            var spacing: CGFloat = 24 * zoom
-            while spacing < 12 { spacing *= 2 }
-            let r = max(0.8, 1.1 * min(zoom, 1.5))
-            let ox = offset.width.truncatingRemainder(dividingBy: spacing)
-            let oy = offset.height.truncatingRemainder(dividingBy: spacing)
-            var path = Path()
-            var y = oy - spacing
-            while y < size.height + spacing {
-                var x = ox - spacing
-                while x < size.width + spacing {
-                    path.addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
-                    x += spacing
-                }
-                y += spacing
-            }
-            ctx.fill(path, with: .color(.secondary.opacity(0.35)))
+            drawDots(&ctx, size)
+            drawLines(&ctx)
+        }
+    }
+
+    private func drawDots(_ ctx: inout GraphicsContext, _ size: CGSize) {
+        var spacing: CGFloat = 24 * zoom
+        while spacing < 14 { spacing *= 2 }
+        let r = max(0.8, 1.1 * min(zoom, 1.5))
+        // One dot per tile, repeated by the GPU instead of tens of thousands of paths.
+        let tile = DotTile.image(spacing: spacing, radius: r)
+        let origin = CGPoint(x: offset.width.truncatingRemainder(dividingBy: spacing) - spacing / 2,
+                             y: offset.height.truncatingRemainder(dividingBy: spacing) - spacing / 2)
+        ctx.fill(Path(CGRect(origin: .zero, size: size)),
+                 with: .tiledImage(tile, origin: origin, sourceRect: CGRect(x: 0, y: 0, width: 1, height: 1), scale: 1))
+    }
+
+    private func drawLines(_ ctx: inout GraphicsContext) {
+        let width = max(1.5, 2.5 * min(zoom, 1.6))
+        for c in connectors {
+            let a = CGPoint(x: c.from.x * zoom + offset.width, y: c.from.y * zoom + offset.height)
+            let b = CGPoint(x: c.to.x * zoom + offset.width, y: c.to.y * zoom + offset.height)
+            var p = Path()
+            p.move(to: a)
+            let dx = max(40 * zoom, (b.x - a.x) * 0.5)
+            p.addCurve(to: b, control1: CGPoint(x: a.x + dx, y: a.y), control2: CGPoint(x: b.x - dx, y: b.y))
+            ctx.stroke(p, with: .color(c.color), style: StrokeStyle(lineWidth: width, lineCap: .round))
         }
     }
 }
 
-/// Curved connectors from a parent row to a child pane.
-struct BranchLines: View {
-    let connectors: [CanvasModel.Connector]
-    let size: CGSize
+/// Caches the small dot tile images by (spacing, radius), rounded to avoid churn.
+@MainActor
+enum DotTile {
+    private static var cache: [Int: Image] = [:]
 
-    var body: some View {
-        Canvas { ctx, _ in
-            for c in connectors {
-                var p = Path()
-                p.move(to: c.from)
-                let dx = max(40, (c.to.x - c.from.x) * 0.5)
-                p.addCurve(to: c.to,
-                           control1: CGPoint(x: c.from.x + dx, y: c.from.y),
-                           control2: CGPoint(x: c.to.x - dx, y: c.to.y))
-                ctx.stroke(p, with: .color(c.color), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-            }
+    static func image(spacing: CGFloat, radius: CGFloat) -> Image {
+        let key = Int((spacing * 4).rounded()) << 8 | Int((radius * 10).rounded())
+        if let img = cache[key] { return img }
+        let s = max(2, spacing)
+        let ns = NSImage(size: NSSize(width: s, height: s), flipped: false) { rect in
+            NSColor.secondaryLabelColor.withAlphaComponent(0.35).setFill()
+            NSBezierPath(ovalIn: NSRect(x: rect.midX - radius, y: rect.midY - radius,
+                                        width: radius * 2, height: radius * 2)).fill()
+            return true
         }
-        // Only as large as the panes' bounding box (layout starts at the origin).
-        // An oversized Canvas allocates a huge backing store and stalls rendering.
-        .frame(width: max(size.width, 1), height: max(size.height, 1), alignment: .topLeading)
+        let img = Image(nsImage: ns)
+        if cache.count > 64 { cache.removeAll() }
+        cache[key] = img
+        return img
     }
 }
 

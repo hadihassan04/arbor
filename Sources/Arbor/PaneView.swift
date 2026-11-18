@@ -20,12 +20,12 @@ struct PaneView: View {
             Divider()
             rows
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12)) // solid: a live blur re-renders on every zoom frame
         .overlay(
             RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(accent.opacity(isActive ? 1 : 0.55), lineWidth: isActive ? 2.5 : 1.5)
         )
-        .shadow(color: .black.opacity(0.18), radius: isActive ? 10 : 4, y: 2)
+        .shadow(color: .black.opacity(isActive ? 0.22 : 0.12), radius: 3, y: 1)
         .simultaneousGesture(TapGesture().onEnded { model.activePane = pane.id })
         .contextMenu { PaneMenu(model: model, pane: pane) }
     }
@@ -172,14 +172,17 @@ struct PaneView: View {
         let flags = NSEvent.modifierFlags
         model.activePane = pane.id
         pane.click(item, command: flags.contains(.command), shift: flags.contains(.shift))
-        if item.isFolder, !flags.contains(.shift), pane.selection == [item.url] || flags.contains(.command) {
-            model.openFolder(item, from: pane.id, pin: flags.contains(.command))
+        // Default: a folder click opens it as a NEW pane, keeping the other open branches.
+        // ⌥-click replaces this pane's other (unpinned) children, column-browser style.
+        // ⌘/⇧-click only change the selection.
+        if item.isFolder, !flags.contains(.shift), !flags.contains(.command) {
+            model.openFolder(item, from: pane.id, pin: !flags.contains(.option))
         }
     }
 
     private func open(_ item: FileItem) {
         if item.isFolder {
-            model.openFolder(item, from: pane.id, pin: false)
+            model.openFolder(item, from: pane.id, pin: true)
         } else {
             NSWorkspace.shared.open(item.url)
         }

@@ -16,8 +16,8 @@ struct ItemMenu: View {
 
     var body: some View {
         if item.isFolder {
-            Button("Open as Pane") { model.openFolder(item, from: pane.id, pin: false) }
-            Button("Open as Extra Branch") { model.openFolder(item, from: pane.id, pin: true) }
+            Button("Open as New Pane") { model.openFolder(item, from: pane.id, pin: true) }
+            Button("Open Replacing Other Panes") { model.openFolder(item, from: pane.id, pin: false) }
             Button("Open as Root") { model.openRoot(item.url, replacing: false) }
         } else {
             Button("Open") { NSWorkspace.shared.open(item.url) }

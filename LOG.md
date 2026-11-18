@@ -35,3 +35,15 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   index, crawler, FSEvents watcher, query syntax), ui-interactions (drag & drop,
   transfers, Quick Look, keyboard nav, auto-refresh, Open in Finder/Open With),
   app-shell (workspaces, settings, URL scheme, Services, default folder viewer).
+
+## 2026-11-19
+
+- **lead** — Zoom was choppy (user report). Causes: dot grid built ~30k ellipse
+  paths per frame; panes used a live blur material + large shadows re-rendered
+  each zoom step; branch lines were rasterised in scaled canvas space.
+  Fix: one viewport-sized Canvas draws dots (cached tiled image) and lines in
+  screen space; panes are an Equatable layer only transformed while zooming;
+  solid pane background, small shadow.
+- **lead** — Behaviour change (user request): clicking a folder now opens a
+  NEW pane by default (keeps other branches); ⌥-click replaces siblings;
+  ⌘/⇧-click only select.
