@@ -8,26 +8,36 @@ import SwiftUI
 enum FullDiskAccess {
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
 
-    /// Probes files that are only readable with Full Disk Access.
+    /// Probes a file only readable with Full Disk Access. Reading the user's TCC
+    /// database fails silently without access (no prompt). Never probe other apps'
+    /// containers or protected user folders here: that triggers consent prompts.
     static var isGranted: Bool {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let probes = [
-            "\(home)/Library/Application Support/com.apple.TCC/TCC.db",
-            "\(home)/Library/Safari/CloudTabs.db",
-            "\(home)/Library/Containers/com.apple.stocks",
-        ]
-        for path in probes where FileManager.default.fileExists(atPath: path) {
-            var isDir: ObjCBool = false
-            FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
-            if isDir.boolValue {
-                if (try? FileManager.default.contentsOfDirectory(atPath: path)) != nil { return true }
-            } else if let h = FileHandle(forReadingAtPath: path) {
-                try? h.close()
-                return true
-            }
-            return false // probe exists but is unreadable: not granted
+        for path in ["\(home)/Library/Application Support/com.apple.TCC/TCC.db",
+                     "\(home)/Library/Safari/Bookmarks.plist"]
+        where FileManager.default.fileExists(atPath: path) {
+            guard let h = FileHandle(forReadingAtPath: path) else { return false }
+            try? h.close()
+            return true
         }
         return false
+    }
+
+    /// Folders whose listing triggers a macOS consent prompt without Full Disk Access.
+    static var protectedFolders: [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.lastPathComponent
+        return ["\(home)/Desktop", "\(home)/Documents", "\(home)/Downloads", "\(home)/Library",
+                "\(home)/Pictures", "\(home)/Movies", "\(home)/Music"]
+    }
+
+    /// Quits and reopens the app (macOS applies Full Disk Access to new processes).
+    static func relaunch() {
+        let path = Bundle.main.bundlePath
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 0.7; /usr/bin/open \"$0\"", path]
+        try? p.run()
+        NSApp.terminate(nil)
     }
 
     static func openSettings() {
@@ -105,5 +115,104 @@ struct PrivacySettings: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             granted = FullDiskAccess.isGranted
         }
+    }
+}
+
+/// Holds back launch-time work that reads protected folders (session restore, the
+/// background index) until the user grants Full Disk Access or chooses to continue
+/// without it, so first launch shows one clear choice instead of a pile of prompts.
+@MainActor @Observable
+final class AccessGate {
+    static let shared = AccessGate()
+
+    private static let continueKey = "continueWithoutFullDiskAccess"
+    private(set) var isOpen: Bool
+    private(set) var granted: Bool
+    private var waiters: [@MainActor () -> Void] = []
+    private var pollTimer: Timer?
+
+    private init() {
+        let g = FullDiskAccess.isGranted
+        granted = g
+        isOpen = g || UserDefaults.standard.bool(forKey: Self.continueKey)
+    }
+
+    var needsDecision: Bool { !isOpen }
+
+    /// Runs `work` now if the gate is open, otherwise once it opens.
+    func whenOpen(_ work: @escaping @MainActor () -> Void) {
+        if isOpen { work() } else { waiters.append(work) }
+    }
+
+    func continueWithout() {
+        UserDefaults.standard.set(true, forKey: Self.continueKey)
+        open()
+    }
+
+    func refresh() {
+        granted = FullDiskAccess.isGranted
+        if granted { open() }
+    }
+
+    /// Polls while the welcome sheet is up so it reacts as soon as access is granted.
+    func startPolling() {
+        pollTimer?.invalidate()
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+            MainActor.assumeIsolated { AccessGate.shared.refresh() }
+        }
+    }
+
+    private func open() {
+        pollTimer?.invalidate(); pollTimer = nil
+        guard !isOpen else { return }
+        isOpen = true
+        let w = waiters; waiters = []
+        w.forEach { $0() }
+    }
+}
+
+/// First-launch sheet: one decision about file access.
+struct AccessWelcomeSheet: View {
+    let gate = AccessGate.shared
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "lock.open.laptopcomputer").font(.system(size: 44)).foregroundStyle(.tint)
+            Text("Let Arbor see all your files").font(.title2.bold())
+            Text("macOS asks separately before an app can open Desktop, Documents, Downloads, cloud drives and other protected places. Turn on Full Disk Access once and Arbor can browse and search everything without those prompts.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Click “Open Full Disk Access Settings”", systemImage: "1.circle")
+                Label("Turn on Arbor in the list (or add it with +)", systemImage: "2.circle")
+                Label("If macOS offers “Quit & Reopen”, accept it", systemImage: "3.circle")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Waiting for access…").font(.callout).foregroundStyle(.secondary)
+            }
+
+            HStack {
+                Button("Continue Without") { gate.continueWithout() }
+                    .help("Arbor will skip protected folders in the index; macOS asks when you open one")
+                Spacer()
+                Button("Show Arbor in Finder") { FullDiskAccess.revealApp() }
+                Button("Open Full Disk Access Settings") { FullDiskAccess.openSettings() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+            Text("Already turned it on? macOS applies it after a restart of the app.")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("Relaunch Arbor") { FullDiskAccess.relaunch() }.controlSize(.small)
+        }
+        .padding(24)
+        .frame(width: 560)
+        .onAppear { gate.startPolling() }
+        .interactiveDismissDisabled()
     }
 }

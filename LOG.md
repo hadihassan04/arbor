@@ -99,3 +99,11 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   stable Apple Development / Developer ID identity when one is installed
   (override with ARBOR_SIGN_IDENTITY), so privacy grants survive rebuilds;
   ad-hoc signatures changed every build and re-triggered prompts.
+- **lead** — Prompts before granting FDA (user report): launch-time work read
+  protected folders (index crawl of ~, restored session panes, and the FDA
+  probe itself listed another app's container). Added `AccessGate`: until Full
+  Disk Access is granted or the user picks "Continue Without", the session
+  restore and the index wait, and a welcome sheet explains the one-time grant
+  (polls for access, Relaunch button). Without FDA the index skips Desktop,
+  Documents, Downloads, Pictures, Movies, Music, Library and cloud storage.
+  FDA probe now only reads TCC.db / Safari bookmarks (silent when denied).

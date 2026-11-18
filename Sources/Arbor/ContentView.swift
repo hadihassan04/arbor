@@ -31,6 +31,9 @@ struct ContentView: View {
             .searchable(text: Bindable(model).searchText, placement: .toolbar, prompt: "Search")
         }
         .background(WindowReader(holder: holder))
+        .sheet(isPresented: Binding(get: { AccessGate.shared.needsDecision }, set: { _ in })) {
+            AccessWelcomeSheet()
+        }
         .focusedSceneValue(\.canvasModel, model)
         .focusedSceneValue(\.canvasSize, canvasSize)
     }

@@ -36,7 +36,7 @@ final class SearchController {
 
     func startIfEnabled() {
         guard AppSettings.bool(.indexInBackground, default: true) else { return }
-        start()
+        AccessGate.shared.whenOpen { [weak self] in self?.start() }
     }
 
     func start() {
@@ -45,6 +45,12 @@ final class SearchController {
         // ~/Library is huge and mostly app internals; skip it for a user-facing index.
         let home = FileManager.default.homeDirectoryForCurrentUser.lastPathComponent
         options.exclusions.formUnion(["\(home)/Library", ".npm", ".cache", "Pods"])
+        if !FullDiskAccess.isGranted {
+            // Crawling these would trigger a consent prompt for each; they are indexed
+            // once Full Disk Access is granted (next launch).
+            options.exclusions.formUnion(FullDiskAccess.protectedFolders)
+            options.exclusions.formUnion(["CloudStorage", "Mobile Documents"])
+        }
         do {
             service = try IndexService(databaseURL: Self.databaseURL, options: options)
         } catch {

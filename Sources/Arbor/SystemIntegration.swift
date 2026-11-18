@@ -33,9 +33,25 @@ final class AppRouter {
         let mode = StartMode(rawValue: AppSettings.string(.startMode, default: StartMode.home.rawValue)) ?? .home
         let wantsSession = AppSettings.restoreLastSession || mode == .lastSession
         if !sessionRestored, wantsSession, let snap = WorkspaceStore.lastSession.load().first {
-            return CanvasModel(snapshot: snap)
+            if AccessGate.shared.isOpen { return CanvasModel(snapshot: snap) }
+            // The session may contain protected folders; restore it once access is decided
+            // so first launch doesn't fire a consent prompt per pane.
+            let model = CanvasModel(start: FileManager.default.homeDirectoryForCurrentUser)
+            AccessGate.shared.whenOpen { model.restore(snap) }
+            return model
+        }
+        if !AccessGate.shared.isOpen, Self.isProtected(AppSettings.startFolder()) {
+            let model = CanvasModel(start: FileManager.default.homeDirectoryForCurrentUser)
+            AccessGate.shared.whenOpen { model.openRoot(AppSettings.startFolder(), replacing: true) }
+            return model
         }
         return CanvasModel(start: AppSettings.startFolder())
+    }
+
+    static func isProtected(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        let home = FileManager.default.homeDirectoryForCurrentUser.deletingLastPathComponent().path
+        return FullDiskAccess.protectedFolders.contains { path == "\(home)/\($0)" || path.hasPrefix("\(home)/\($0)/") }
     }
 
     // MARK: Opening
