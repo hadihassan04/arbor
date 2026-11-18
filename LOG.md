@@ -27,3 +27,4 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   per-pane filter, selection (click/⌘/⇧), rename, trash, new folder, reveal,
   copy path, status bar with free space. 13 core tests pass.
   Known bug: symlinked folders render as small files.
+- **agent index-search** — Added `Sources/ArborCore/Index/` (IndexStore actor over SQLite WAL + FTS5 trigram, Indexer crawler with progress/cancel/incremental stale removal, FSEvents FileWatcher, SearchQuery, IndexService facade). 6 new tests (19 total) pass. Caveats: roots are stored realpath-resolved; text terms under 3 chars use LIKE instead of FTS; package contents and hidden files skipped by default; not yet wired into the app.

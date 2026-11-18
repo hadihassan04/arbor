@@ -1,0 +1,391 @@
+import Foundation
+import SQLite3
+
+private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+public enum IndexError: Error, Sendable, CustomStringConvertible {
+    case sqlite(code: Int32, message: String)
+    public var description: String {
+        switch self { case .sqlite(let c, let m): return "SQLite error \(c): \(m)" }
+    }
+}
+
+/// One row of the index.
+public struct IndexEntry: Sendable, Equatable {
+    public var path: String
+    public var parent: String
+    public var name: String
+    public var ext: String
+    public var isDirectory: Bool
+    public var isPackage: Bool
+    public var size: Int64?
+    public var modified: Double?
+    public var volume: Int64
+
+    public init(path: String, parent: String, name: String, ext: String, isDirectory: Bool,
+                isPackage: Bool = false, size: Int64? = nil, modified: Double? = nil, volume: Int64 = 0) {
+        self.path = path; self.parent = parent; self.name = name; self.ext = ext
+        self.isDirectory = isDirectory; self.isPackage = isPackage
+        self.size = size; self.modified = modified; self.volume = volume
+    }
+
+    static let resourceKeys: [URLResourceKey] = [
+        .isDirectoryKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey,
+    ]
+
+    init(url: URL, values v: URLResourceValues, volume: Int64) {
+        let isDir = v.isDirectory ?? false
+        self.init(
+            path: url.path,
+            parent: url.deletingLastPathComponent().path,
+            name: url.lastPathComponent,
+            ext: url.pathExtension.lowercased(),
+            isDirectory: isDir,
+            isPackage: v.isPackage ?? false,
+            size: isDir ? nil : Int64(v.fileSize ?? 0),
+            modified: v.contentModificationDate?.timeIntervalSince1970,
+            volume: volume
+        )
+    }
+}
+
+public struct RootStats: Sendable, Equatable {
+    public let path: String
+    public let lastFullCrawl: Date?
+    public let entryCount: Int
+}
+
+public struct IndexStats: Sendable, Equatable {
+    public let entryCount: Int
+    public let roots: [RootStats]
+}
+
+enum Bind {
+    case text(String)
+    case int(Int64)
+    case double(Double)
+    case null
+}
+
+/// SQLite-backed file index with an FTS5 name index. All access is serialized by the actor.
+public actor IndexStore {
+    public nonisolated let path: String
+    /// True when the system SQLite supports the FTS5 trigram tokenizer.
+    public nonisolated let usesTrigram: Bool
+    nonisolated(unsafe) private var db: OpaquePointer?
+
+    public init(path: String) throws {
+        if path != ":memory:" {
+            try FileManager.default.createDirectory(
+                at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        var handle: OpaquePointer?
+        let rc = sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil)
+        guard rc == SQLITE_OK, let h = handle else {
+            let msg = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "open failed"
+            sqlite3_close(handle)
+            throw IndexError.sqlite(code: rc, message: msg)
+        }
+        do {
+            self.usesTrigram = try Self.setUpSchema(h)
+        } catch {
+            sqlite3_close(h)
+            throw error
+        }
+        self.path = path
+        self.db = h
+    }
+
+    deinit { sqlite3_close(db) }
+
+    /// Closes the database. Further calls fail.
+    public func close() {
+        sqlite3_close(db)
+        db = nil
+    }
+
+    // MARK: Schema
+
+    private static func exec(_ h: OpaquePointer, _ sql: String) throws {
+        var err: UnsafeMutablePointer<CChar>?
+        let rc = sqlite3_exec(h, sql, nil, nil, &err)
+        if rc != SQLITE_OK {
+            let msg = err.map { String(cString: $0) } ?? "error"
+            sqlite3_free(err)
+            throw IndexError.sqlite(code: rc, message: msg)
+        }
+    }
+
+    private static func setUpSchema(_ h: OpaquePointer) throws -> Bool {
+        try exec(h, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;")
+        try exec(h, """
+        CREATE TABLE IF NOT EXISTS entries(
+            id INTEGER PRIMARY KEY,
+            path TEXT NOT NULL UNIQUE,
+            parent TEXT NOT NULL,
+            name TEXT NOT NULL,
+            name_lc TEXT NOT NULL,
+            ext TEXT NOT NULL,
+            is_dir INTEGER NOT NULL,
+            is_pkg INTEGER NOT NULL DEFAULT 0,
+            size INTEGER,
+            modified REAL,
+            volume INTEGER NOT NULL DEFAULT 0,
+            gen INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent);
+        CREATE TABLE IF NOT EXISTS roots(path TEXT PRIMARY KEY, last_crawl REAL);
+        """)
+        var trigram = true
+        do {
+            try exec(h, """
+            CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
+                name_lc, content='entries', content_rowid='id', tokenize='trigram');
+            """)
+        } catch {
+            trigram = false
+            try exec(h, """
+            CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
+                name_lc, content='entries', content_rowid='id', tokenize='unicode61', prefix='2 3');
+            """)
+        }
+        try exec(h, """
+        CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
+            INSERT INTO entries_fts(rowid, name_lc) VALUES (new.id, new.name_lc);
+        END;
+        CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
+            INSERT INTO entries_fts(entries_fts, rowid, name_lc) VALUES ('delete', old.id, old.name_lc);
+        END;
+        CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE OF name_lc ON entries BEGIN
+            INSERT INTO entries_fts(entries_fts, rowid, name_lc) VALUES ('delete', old.id, old.name_lc);
+            INSERT INTO entries_fts(rowid, name_lc) VALUES (new.id, new.name_lc);
+        END;
+        """)
+        // Report what an existing table actually uses.
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        if sqlite3_prepare_v2(h, "SELECT sql FROM sqlite_master WHERE name='entries_fts'", -1, &stmt, nil) == SQLITE_OK,
+           sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) {
+            trigram = String(cString: c).contains("trigram")
+        }
+        return trigram
+    }
+
+    // MARK: Statement helpers
+
+    private func handle() throws -> OpaquePointer {
+        guard let db else { throw IndexError.sqlite(code: SQLITE_MISUSE, message: "database closed") }
+        return db
+    }
+
+    private func error(_ rc: Int32) -> IndexError {
+        .sqlite(code: rc, message: db.map { String(cString: sqlite3_errmsg($0)) } ?? "closed")
+    }
+
+    private func prepare(_ sql: String) throws -> OpaquePointer {
+        var stmt: OpaquePointer?
+        let rc = sqlite3_prepare_v2(try handle(), sql, -1, &stmt, nil)
+        guard rc == SQLITE_OK, let s = stmt else { throw error(rc) }
+        return s
+    }
+
+    private func bind(_ stmt: OpaquePointer, _ binds: [Bind]) {
+        for (i, b) in binds.enumerated() {
+            let idx = Int32(i + 1)
+            switch b {
+            case .text(let s): sqlite3_bind_text(stmt, idx, s, -1, SQLITE_TRANSIENT)
+            case .int(let n): sqlite3_bind_int64(stmt, idx, n)
+            case .double(let d): sqlite3_bind_double(stmt, idx, d)
+            case .null: sqlite3_bind_null(stmt, idx)
+            }
+        }
+    }
+
+    private func run(_ sql: String, _ binds: [Bind] = []) throws {
+        let s = try prepare(sql)
+        defer { sqlite3_finalize(s) }
+        bind(s, binds)
+        let rc = sqlite3_step(s)
+        guard rc == SQLITE_DONE || rc == SQLITE_ROW else { throw error(rc) }
+    }
+
+    private func query<T>(_ sql: String, _ binds: [Bind] = [], row: (OpaquePointer) -> T) throws -> [T] {
+        let s = try prepare(sql)
+        defer { sqlite3_finalize(s) }
+        bind(s, binds)
+        var out: [T] = []
+        while true {
+            let rc = sqlite3_step(s)
+            if rc == SQLITE_ROW { out.append(row(s)) } else if rc == SQLITE_DONE { break } else { throw error(rc) }
+        }
+        return out
+    }
+
+    private func transaction(_ body: () throws -> Void) throws {
+        try run("BEGIN IMMEDIATE")
+        do {
+            try body()
+            try run("COMMIT")
+        } catch {
+            try? run("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// Range bounds matching every path strictly below `root` ("/" sorts just before "0").
+    private static func descendantBounds(_ root: String) -> (String, String) {
+        let base = root.hasSuffix("/") ? String(root.dropLast()) : root
+        return (base + "/", base + "0")
+    }
+
+    // MARK: Writes
+
+    /// Inserts or updates rows in one transaction, stamping them with `generation`.
+    public func upsert(_ entries: [IndexEntry], generation: Int64 = 0) throws {
+        guard !entries.isEmpty else { return }
+        try transaction {
+            let s = try prepare("""
+            INSERT INTO entries(path,parent,name,name_lc,ext,is_dir,is_pkg,size,modified,volume,gen)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(path) DO UPDATE SET parent=excluded.parent, name=excluded.name,
+              name_lc=excluded.name_lc, ext=excluded.ext, is_dir=excluded.is_dir, is_pkg=excluded.is_pkg,
+              size=excluded.size, modified=excluded.modified, volume=excluded.volume, gen=excluded.gen
+            """)
+            defer { sqlite3_finalize(s) }
+            for e in entries {
+                sqlite3_reset(s)
+                bind(s, [
+                    .text(e.path), .text(e.parent), .text(e.name), .text(e.name.lowercased()), .text(e.ext),
+                    .int(e.isDirectory ? 1 : 0), .int(e.isPackage ? 1 : 0),
+                    e.size.map { .int($0) } ?? .null, e.modified.map { .double($0) } ?? .null,
+                    .int(e.volume), .int(generation),
+                ])
+                let rc = sqlite3_step(s)
+                guard rc == SQLITE_DONE else { throw error(rc) }
+            }
+        }
+    }
+
+    /// Deletes rows below `root` that were not stamped with `generation`. Returns the number removed.
+    @discardableResult
+    public func removeStale(under root: String, generation: Int64) throws -> Int {
+        let (lo, hi) = Self.descendantBounds(root)
+        try run("DELETE FROM entries WHERE path > ? AND path < ? AND gen != ?", [.text(lo), .text(hi), .int(generation)])
+        return Int(sqlite3_changes(try handle()))
+    }
+
+    /// Deletes a path and everything below it.
+    public func remove(path: String) throws {
+        let (lo, hi) = Self.descendantBounds(path)
+        try run("DELETE FROM entries WHERE path = ? OR (path > ? AND path < ?)", [.text(path), .text(lo), .text(hi)])
+    }
+
+    public func contains(path: String) throws -> Bool {
+        try !query("SELECT 1 FROM entries WHERE path = ?", [.text(path)], row: { _ in 1 }).isEmpty
+    }
+
+    public func recordCrawl(root: String, date: Date = Date()) throws {
+        try run("INSERT INTO roots(path,last_crawl) VALUES(?,?) ON CONFLICT(path) DO UPDATE SET last_crawl=excluded.last_crawl",
+                [.text(root), .double(date.timeIntervalSince1970)])
+    }
+
+    /// Forgets a root and removes all of its entries.
+    public func removeRoot(_ root: String) throws {
+        try remove(path: root)
+        try run("DELETE FROM roots WHERE path = ?", [.text(root)])
+    }
+
+    // MARK: Stats
+
+    public func entryCount() throws -> Int {
+        try query("SELECT COUNT(*) FROM entries", row: { Int(sqlite3_column_int64($0, 0)) }).first ?? 0
+    }
+
+    public func stats() throws -> IndexStats {
+        let rows: [(String, Double?)] = try query("SELECT path, last_crawl FROM roots ORDER BY path") {
+            (String(cString: sqlite3_column_text($0, 0)),
+             sqlite3_column_type($0, 1) == SQLITE_NULL ? nil : sqlite3_column_double($0, 1))
+        }
+        var roots: [RootStats] = []
+        for (p, t) in rows {
+            let (lo, hi) = Self.descendantBounds(p)
+            let n = try query("SELECT COUNT(*) FROM entries WHERE path > ? AND path < ?", [.text(lo), .text(hi)],
+                              row: { Int(sqlite3_column_int64($0, 0)) }).first ?? 0
+            roots.append(RootStats(path: p, lastFullCrawl: t.map(Date.init(timeIntervalSince1970:)), entryCount: n))
+        }
+        return IndexStats(entryCount: try entryCount(), roots: roots)
+    }
+
+    // MARK: Search
+
+    public func search(_ text: String, limit: Int = 200) throws -> [FileItem] {
+        try search(SearchQuery(text), limit: limit)
+    }
+
+    /// Ranking: exact name (or name without extension), then prefix, then substring; then shorter paths.
+    public func search(_ q: SearchQuery, limit: Int = 200) throws -> [FileItem] {
+        guard !q.isEmpty else { return [] }
+        var conds: [String] = []
+        var binds: [Bind] = []
+        for term in q.terms {
+            switch term {
+            case .text(let raw):
+                let t = raw.lowercased()
+                if usesTrigram && t.count >= 3 {
+                    conds.append("e.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)")
+                    binds.append(.text("\"" + t.replacingOccurrences(of: "\"", with: "\"\"") + "\""))
+                } else {
+                    conds.append("e.name_lc LIKE ? ESCAPE '\\'")
+                    binds.append(.text("%" + Self.likeEscape(t) + "%"))
+                }
+            case .ext(let e): conds.append("e.ext = ?"); binds.append(.text(e))
+            case .largerThan(let n): conds.append("e.is_dir = 0 AND e.size > ?"); binds.append(.int(n))
+            case .smallerThan(let n): conds.append("e.is_dir = 0 AND e.size < ?"); binds.append(.int(n))
+            case .onlyFolders: conds.append("e.is_dir = 1 AND e.is_pkg = 0")
+            case .onlyFiles: conds.append("(e.is_dir = 0 OR e.is_pkg = 1)")
+            case .scope(let p):
+                let (lo, hi) = Self.descendantBounds(p)
+                conds.append("e.path > ? AND e.path < ?")
+                binds.append(.text(lo)); binds.append(.text(hi))
+            case .modifiedAfter(let d): conds.append("e.modified > ?"); binds.append(.double(d.timeIntervalSince1970))
+            case .modifiedBefore(let d): conds.append("e.modified < ?"); binds.append(.double(d.timeIntervalSince1970))
+            }
+        }
+        var sql = "SELECT e.path, e.name, e.is_dir, e.is_pkg, e.size, e.modified FROM entries e WHERE "
+        sql += conds.joined(separator: " AND ")
+        if let first = q.textTerms.first {
+            sql += """
+             ORDER BY CASE WHEN e.name_lc = ? OR e.name_lc LIKE ? ESCAPE '\\' THEN 0
+                           WHEN e.name_lc LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END,
+                      length(e.path), e.path
+            """
+            binds.append(.text(first))
+            binds.append(.text(Self.likeEscape(first) + ".%"))
+            binds.append(.text(Self.likeEscape(first) + "%"))
+        } else {
+            sql += " ORDER BY length(e.path), e.path"
+        }
+        sql += " LIMIT ?"
+        binds.append(.int(Int64(max(1, limit))))
+
+        return try query(sql, binds) { s in
+            let path = String(cString: sqlite3_column_text(s, 0))
+            let name = String(cString: sqlite3_column_text(s, 1))
+            return FileItem(
+                url: URL(fileURLWithPath: path),
+                name: name,
+                isDirectory: sqlite3_column_int(s, 2) != 0,
+                isPackage: sqlite3_column_int(s, 3) != 0,
+                isHidden: name.hasPrefix("."),
+                size: sqlite3_column_type(s, 4) == SQLITE_NULL ? nil : sqlite3_column_int64(s, 4),
+                dateModified: sqlite3_column_type(s, 5) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(s, 5))
+            )
+        }
+    }
+
+    private static func likeEscape(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+    }
+}
