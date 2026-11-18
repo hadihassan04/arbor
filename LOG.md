@@ -86,3 +86,9 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   which already matched the new click behaviour and solid styling). Placed
   TransfersOverlay bottom-right of the canvas. 58 tests green; app launches
   (~175 MB). Removed merged agent worktrees/branches. PLAN.md status updated.
+- **lead** — BUG (user: space not working): the per-window key/Quick Look
+  controller was only referenced via `window.nextResponder`, which AppKit does
+  not retain → deallocated at once, its key monitor no-op'd. SwiftUI also resets
+  the window's nextResponder. Fix: strong registry per window, re-insert into
+  the chain on demand, and attach QLPreviewPanel dataSource/delegate directly
+  on open. Verified: ↓ + space opens Quick Look (user confirmed).

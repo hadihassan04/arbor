@@ -19,19 +19,46 @@ final class PaneWindowController: NSResponder {
     var typeBuffer = ""
     var lastTypeTime = Date.distantPast
 
-    /// Finds this window's controller or inserts a new one into its responder chain.
+    /// Strong references: AppKit does not retain `nextResponder`, so without this
+    /// the controller (and its key monitor) would be deallocated immediately.
+    private static var registry: [ObjectIdentifier: PaneWindowController] = [:]
+
+    static func controller(for window: NSWindow?) -> PaneWindowController? {
+        window.flatMap { registry[ObjectIdentifier($0)] }
+    }
+
+    /// The controller of the main (or key) window.
+    static var current: PaneWindowController? {
+        controller(for: NSApp.mainWindow) ?? controller(for: NSApp.keyWindow) ?? registry.values.first
+    }
+
+    /// Finds this window's controller or creates one, and (re)inserts it into the
+    /// responder chain. SwiftUI may reset the window's `nextResponder`, so this
+    /// runs whenever a pane appears and again before Quick Look opens.
     static func install(in window: NSWindow, model: CanvasModel) {
+        let c: PaneWindowController
+        if let existing = registry[ObjectIdentifier(window)] {
+            c = existing
+            c.model = model
+        } else {
+            c = PaneWindowController()
+            c.model = model
+            c.window = window
+            registry[ObjectIdentifier(window)] = c
+            c.startMonitoring()
+        }
+        c.insertIntoChain()
+    }
+
+    func insertIntoChain() {
+        guard let window else { return }
         var r: NSResponder? = window.nextResponder
         while let cur = r {
-            if let c = cur as? PaneWindowController { c.model = model; return }
+            if cur === self { return }
             r = cur.nextResponder
         }
-        let c = PaneWindowController()
-        c.model = model
-        c.window = window
-        c.nextResponder = window.nextResponder
-        window.nextResponder = c
-        c.startMonitoring()
+        nextResponder = window.nextResponder
+        window.nextResponder = self
     }
 
     private func startMonitoring() {
@@ -47,6 +74,7 @@ final class PaneWindowController: NSResponder {
     }
 
     private func stopMonitoring() {
+        if let window { Self.registry[ObjectIdentifier(window)] = nil }
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
@@ -149,8 +177,20 @@ enum QuickLook {
         if isVisible {
             QLPreviewPanel.shared().orderOut(nil)
         } else {
-            QLPreviewPanel.shared().makeKeyAndOrderFront(nil)
+            present()
         }
+    }
+
+    /// Opens the panel. The responder chain is the normal route for panel control,
+    /// but SwiftUI can rewire it, so the data source is also attached directly.
+    static func present() {
+        guard let c = PaneWindowController.current, !c.previewURLs.isEmpty else { return }
+        c.insertIntoChain()
+        let panel = QLPreviewPanel.shared()!
+        panel.dataSource = c
+        panel.delegate = c
+        panel.reloadData()
+        panel.makeKeyAndOrderFront(nil)
     }
 
     /// Shows the panel for `urls` of `pane` (context menu): selects them first.
@@ -160,7 +200,7 @@ enum QuickLook {
             pane.selection = Set(urls)
             pane.cursor = urls.first
         }
-        if isVisible { reloadIfVisible() } else { QLPreviewPanel.shared().makeKeyAndOrderFront(nil) }
+        if isVisible { reloadIfVisible() } else { present() }
     }
 
     static func reloadIfVisible() {
