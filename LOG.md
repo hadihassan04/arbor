@@ -27,6 +27,7 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   per-pane filter, selection (click/⌘/⇧), rename, trash, new folder, reveal,
   copy path, status bar with free space. 13 core tests pass.
   Known bug: symlinked folders render as small files.
+- **agent core-features** — FileItem now resolves symlinks (folder/package/size from target, keeps link url/name); added `FolderComparer`, `DuplicateFinder`, `BatchRenamer` (+ shared SHA-256 `FileHasher`) in ArborCore. 37 new tests in `FeatureTests.swift` (50 total, all green). Caveats: duplicate scan skips symlinks and treats packages as opaque; cancellation returns `[]`; no UI wiring yet.
 - **lead** — BUG (user report: app froze): branch-line Canvas was framed at
   100,000×100,000 pt → multi-GB backing store (RSS 3.5 GB) and render stalls.
   Fixed by sizing it to the pane layout bounds. RSS now ~150 MB; zoom stress OK.

@@ -57,14 +57,21 @@ extension FileItem {
     /// Reads metadata for a URL. Missing values stay `nil`.
     public init(url: URL) throws {
         let v = try url.resourceValues(forKeys: Set(Self.resourceKeys))
-        let isDir = v.isDirectory ?? false
+        let isLink = v.isSymbolicLink ?? false
+        // For symlinks, describe the target (folder-ness, package-ness, size)
+        // but keep the link's own url, name and dates.
+        var t = v
+        if isLink, let r = try? url.resolvingSymlinksInPath().resourceValues(forKeys: Set(Self.resourceKeys)) {
+            t = r
+        }
+        let isDir = t.isDirectory ?? false
         self.init(
             url: url,
             isDirectory: isDir,
-            isPackage: v.isPackage ?? false,
+            isPackage: t.isPackage ?? false,
             isHidden: v.isHidden ?? url.lastPathComponent.hasPrefix("."),
-            isSymlink: v.isSymbolicLink ?? false,
-            size: isDir ? nil : Int64(v.fileSize ?? 0),
+            isSymlink: isLink,
+            size: isDir ? nil : Int64(t.fileSize ?? 0),
             dateModified: v.contentModificationDate,
             dateCreated: v.creationDate,
             kind: v.localizedTypeDescription
