@@ -27,3 +27,4 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   per-pane filter, selection (click/⌘/⇧), rename, trash, new folder, reveal,
   copy path, status bar with free space. 13 core tests pass.
   Known bug: symlinked folders render as small files.
+- **agent core-features** — FileItem now resolves symlinks (folder/package/size from target, keeps link url/name); added `FolderComparer`, `DuplicateFinder`, `BatchRenamer` (+ shared SHA-256 `FileHasher`) in ArborCore. 37 new tests in `FeatureTests.swift` (50 total, all green). Caveats: duplicate scan skips symlinks and treats packages as opaque; cancellation returns `[]`; no UI wiring yet.
