@@ -82,3 +82,7 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
 - **lead** — Line width setting now drives branch connectors.
 - Note: GoogleDrive CloudStorage folder shows "Can't Open Folder" (macOS File
   Provider permission); needs an access prompt flow later.
+- **lead** — Merged ui-interactions (PaneView conflict: took agent version,
+  which already matched the new click behaviour and solid styling). Placed
+  TransfersOverlay bottom-right of the canvas. 58 tests green; app launches
+  (~175 MB). Removed merged agent worktrees/branches. PLAN.md status updated.

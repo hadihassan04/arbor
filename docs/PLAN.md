@@ -28,34 +28,32 @@ Sources/Arbor       the app (SwiftUI)
 Tests/ArborCoreTests swift-testing
 ```
 
-## Phases
+## Status (2026-11-19)
 
-### Phase 1 — MVP canvas (now)
-- [x] Repo, build scripts, log
-- [ ] Core: FileItem, DirectoryLoader, SortOrder, FilterQuery
-- [ ] Core: CanvasGraph + TreeLayout + BranchPalette (tested)
-- [ ] App: window with sidebar (Favorites, Locations/volumes) + canvas + status bar
-- [ ] Canvas: dotted background, pan (drag background / scroll), zoom (pinch, ⌘+/-, toolbar %)
-- [ ] Panes: header (icon, name, count, close), sortable columns Name/Size/Modified
-- [ ] Clicking a folder opens a child pane linked by a curved, coloured branch line;
-      rows that lead to an open child are tinted in the branch colour
-- [ ] Double-click file opens it; Quick Look on space
-- [ ] File ops: new folder, rename, move to Trash, copy path, show in Finder
-- [ ] Per-pane filter field
+### Done
+- [x] Canvas: dotted infinite canvas, pan/zoom (smooth), tidy-tree layout, curved per-branch lines
+- [x] Panes: sortable columns, filter language, selection, click = new pane / ⌥-click replace
+- [x] File ops: rename, trash, new folder, duplicate, alias, compress, Open With, Open in Finder
+- [x] Drag & drop between panes and Finder (move/copy, conflicts), transfers panel
+- [x] Quick Look (space), keyboard navigation, type-to-select, auto-refresh (folder watching)
+- [x] Workspaces (save/restore, last session), Settings window
+- [x] Background index (SQLite FTS + FSEvents) and toolbar search with results panel
+- [x] arbor:// URL scheme, Services "Open in Arbor", default folder viewer option
+- [x] Core engines (logic only): folder compare, duplicate finder, batch rename
 
-### Phase 2 — power features
-- [ ] Drag & drop between panes (move / ⌥ copy) with transfers panel
-- [ ] Shelf (temporary holding area for files)
-- [ ] Workspaces: save/restore pane arrangements, sidebar section
-- [ ] Views per pane: list / grid / tree / gallery
-- [ ] Compare two folders (only-left / only-right / different)
-- [ ] Find duplicates
-- [ ] Batch rename with preview
-- [ ] Tags (Finder tags), favourites editing
-- [ ] Search with background index
+### Next
+- [ ] UI for Compare Folders (select two panes → diff view, copy across)
+- [ ] UI for Find Duplicates (scan a pane/root → groups → trash extras)
+- [ ] UI for Batch Rename (rules editor with live preview)
+- [ ] Cloud-storage / protected folder access prompt (GoogleDrive "Can't Open Folder")
+- [ ] Shelf (temporary holding area), Tags (Finder tags) in sidebar
+- [ ] Per-pane views: grid / gallery / tree
+- [ ] ⌘K command palette; folder sizes; Git status badges
+- [ ] Manual QA pass of: Quick Look, drag & drop, Services, arbor://, default viewer
+- [ ] App icon, signed/notarised release build, CI (GitHub Actions: build + test)
 
-### Phase 3 — later
-- Folder sync & versioned (encrypted) backup, SFTP drives, archives,
+### Later
+- Folder sync & versioned (encrypted) backup, SFTP drives, archive browsing,
   image/audio conversion, terminal pane, catalog of disconnected drives,
   eject-before-sleep helper, localisation.
 
