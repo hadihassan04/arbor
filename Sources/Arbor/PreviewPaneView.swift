@@ -139,6 +139,16 @@ private struct PreviewHost: NSViewRepresentable {
         }
 
         @objc func clicked() { onClick?() }
+
+        /// Size changes (pane resize, settings) re-wrap text here, during layout,
+        /// so NSTextView never has to resize itself while drawing.
+        override func layout() {
+            super.layout()
+            for sub in subviews where sub.frame != bounds { sub.frame = bounds }
+            if let scroll = subviews.first as? NSScrollView, let tv = scroll.documentView as? NSTextView {
+                PreviewState.ensureTextLayout(tv)
+            }
+        }
     }
 }
 

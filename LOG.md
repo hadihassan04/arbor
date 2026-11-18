@@ -128,3 +128,10 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   decode), so new children still appear next to a moved parent. Toolbar/Canvas
   menu "Arrange Automatically" (⌥⌘L) resets. Layout animation is off while
   dragging; the active pane draws on top. 70 tests green.
+- **lead** — CRASH (user report, SIGABRT): text previews used non-contiguous
+  (lazy) NSTextView layout, so the text view resized itself inside drawRect:;
+  hosted in SwiftUI that frame change reached the window's Auto Layout engine
+  during the display pass → `_postWindowNeedsUpdateConstraints` exception.
+  Fix: eager layout (`allowsNonContiguousLayout = false`, `ensureLayout` +
+  `sizeToFit` when text is set and in the host container's `layout()`), text
+  preview cap lowered 2 MB → 512 KB.

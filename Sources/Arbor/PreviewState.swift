@@ -56,7 +56,8 @@ enum PreviewContentKind: Equatable {
 /// AppKit view and a static snapshot used while the live view is not shown.
 @MainActor @Observable
 final class PreviewState {
-    static let textLimit = 2 * 1024 * 1024
+    /// Text is laid out eagerly (see `PreviewHost.Container`), so keep it modest.
+    static let textLimit = 512 * 1024
 
     let id: PaneID
     private(set) var url: URL
@@ -230,6 +231,7 @@ final class PreviewState {
                 ?? Self.makeTextView()
             if let tv = scroll.documentView as? NSTextView {
                 tv.textStorage?.setAttributedString(text ?? NSAttributedString())
+                Self.ensureTextLayout(tv)
                 tv.scrollToBeginningOfDocument(nil)
             }
             install(scroll)
@@ -281,6 +283,14 @@ final class PreviewState {
         return v
     }
 
+    /// Completes text layout now (outside drawing) so the text view has its final
+    /// size before it is displayed.
+    static func ensureTextLayout(_ tv: NSTextView) {
+        guard let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+        lm.ensureLayout(for: tc)
+        tv.sizeToFit()
+    }
+
     private static func makeTextView() -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         scroll.drawsBackground = false
@@ -291,7 +301,10 @@ final class PreviewState {
             tv.isRichText = true
             tv.drawsBackground = false
             tv.textContainerInset = NSSize(width: 6, height: 8)
-            tv.layoutManager?.allowsNonContiguousLayout = true
+            // Lazy (non-contiguous) layout lets NSTextView resize itself from inside
+            // drawRect:. Hosted in SwiftUI, that resize reaches the window's Auto Layout
+            // engine during the display pass and AppKit throws (crash). Lay out eagerly.
+            tv.layoutManager?.allowsNonContiguousLayout = false
             tv.isAutomaticLinkDetectionEnabled = false
         }
         return scroll
