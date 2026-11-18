@@ -122,7 +122,7 @@ struct CanvasBackground: View {
     }
 
     private func drawLines(_ ctx: inout GraphicsContext) {
-        let width = max(1.5, 2.5 * min(zoom, 1.6))
+        let width = max(1.0, Metrics.lineWidth * min(zoom, 1.6))
         for c in connectors {
             let a = CGPoint(x: c.from.x * zoom + offset.width, y: c.from.y * zoom + offset.height)
             let b = CGPoint(x: c.to.x * zoom + offset.width, y: c.to.y * zoom + offset.height)
