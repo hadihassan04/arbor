@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         NSApp.servicesProvider = services
+        SearchController.shared.startIfEnabled()
         NSUpdateDynamicServices()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
             MainActor.assumeIsolated { AppRouter.shared.saveSession() }

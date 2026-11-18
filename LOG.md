@@ -50,3 +50,15 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
 - **lead** — Behaviour change (user request): clicking a folder now opens a
   NEW pane by default (keeps other branches); ⌥-click replaces siblings;
   ⌘/⇧-click only select.
+- **lead** — Merged agent branches core-features, app-shell, index-search
+  (LOG.md conflicts only). 58 tests green.
+- **lead** — Wired search: `SearchController` (app-wide) indexes the home
+  folder at launch (skips ~/Library, node_modules, .git, caches) into
+  ~/Library/Application Support/Arbor/index.sqlite and keeps it live via
+  FSEvents. Toolbar search shows a floating results panel over the canvas
+  (debounced, query syntax: text .ext >10mb in:path modified:<7d); clicking a
+  result opens its folder as a new root with the item selected; "Put All on
+  Canvas". Status bar shows index state. First crawl: ~68k entries in <20 s.
+- **lead** — Line width setting now drives branch connectors.
+- Note: GoogleDrive CloudStorage folder shows "Can't Open Folder" (macOS File
+  Provider permission); needs an access prompt flow later.
