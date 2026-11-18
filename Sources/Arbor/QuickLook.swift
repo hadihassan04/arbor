@@ -114,7 +114,10 @@ final class PaneWindowController: NSResponder {
         }
     }
 
-    var previewURLs: [URL] { model?.active?.selectedItems.map(\.url) ?? [] }
+    var previewURLs: [URL] {
+        if let preview = model?.activePreview { return [preview.url] }
+        return model?.active?.selectedItems.map(\.url) ?? []
+    }
 }
 
 extension PaneWindowController: @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {

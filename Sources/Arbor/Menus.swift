@@ -21,6 +21,7 @@ struct ItemMenu: View {
             Button("Open as Root") { model.openRoot(item.url, replacing: false) }
         } else {
             Button("Open") { NSWorkspace.shared.open(item.url) }
+            Button("Preview in Pane") { model.openPreview(item.url, from: pane.id) }
         }
         OpenWithMenu(targets: targets, item: item)
         Button("Quick Look") { QuickLook.show(targets, in: pane, model: model) }
@@ -100,6 +101,19 @@ struct ArborCommands: Commands {
             Divider()
             Button("Filter Active Pane") { model?.active?.isFilterVisible.toggle() }
                 .keyboardShortcut("f", modifiers: [.command, .option])
+            // ⌥Space is handled by the pane key monitor (a menu shortcut would also fire in text fields).
+            Button("Toggle Preview Pane (⌥Space)") {
+                if let m = model, let p = m.active { m.togglePreview(for: p) }
+                else if let m = model, let id = m.activePane, m.previews[id] != nil { m.close(id) }
+            }
+            .disabled(model?.activePane == nil)
+            Button(model?.active?.autoPreview == true ? "Stop Auto-Preview in Active Pane" : "Auto-Preview in Active Pane") {
+                if let m = model, let p = m.active {
+                    p.autoPreview.toggle()
+                    if p.autoPreview { m.selectionChanged(in: p) }
+                }
+            }
+            .disabled(model?.active == nil)
             Button("Refresh") { model?.active?.reload() }.keyboardShortcut("r", modifiers: .command)
             Button("Enclosing Folder") { if let id = model?.activePane { model?.goUp(id) } }
                 .keyboardShortcut(.upArrow, modifiers: .command)

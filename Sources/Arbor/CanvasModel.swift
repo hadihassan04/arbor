@@ -16,15 +16,42 @@ enum Metrics {
     /// Branch connector stroke width (CanvasView should use this instead of a literal).
     static var lineWidth: CGFloat { CGFloat(AppSettings.double(.lineWidth, default: 2.5)) }
     static var branchColorsEnabled: Bool { AppSettings.bool(.branchColors, default: true) }
+    /// Default size of a preview pane (canvas points).
+    static let previewSize = CGSize(width: 560, height: 640)
+    /// Images fit their aspect ratio inside this content box (below the header).
+    static let previewImageBox = CGSize(width: 720, height: 720)
+    static let previewMinContent = CGSize(width: 360, height: 200)
 }
 
 @MainActor @Observable
 final class CanvasModel {
     private(set) var graph = CanvasGraph()
     private(set) var panes: [PaneID: PaneState] = [:]
+    /// File previews, keyed like `panes` (a node is either a folder pane or a preview).
+    private(set) var previews: [PaneID: PreviewState] = [:]
     var activePane: PaneID?
 
-    var zoom: CGFloat = 1.0
+    /// Most recently used previews first; only the first `maxLivePreviews` show live AppKit views.
+    private(set) var previewRecency: [PaneID] = []
+    static let maxLivePreviews = 4
+    /// Below this zoom AppKit-backed previews show snapshots.
+    static let livePreviewMinZoom: CGFloat = 0.6
+    /// A pane the canvas should scroll into view once (e.g. a newly opened preview).
+    var revealRequest: PaneID?
+
+    var zoom: CGFloat = 1.0 {
+        didSet {
+            let low = zoom < Self.livePreviewMinZoom
+            if low != isLowZoom { isLowZoom = low }
+        }
+    }
+    /// Stored (not computed) so views only update when the threshold is crossed.
+    private(set) var isLowZoom = false {
+        didSet { if isLowZoom { previews.values.forEach { $0.captureSnapshot() } } }
+    }
+    /// True while zoom is changing (pinch, ⌘-scroll, buttons) and briefly after.
+    private(set) var isZooming = false
+    @ObservationIgnored private var zoomEndTask: Task<Void, Never>?
     var offset: CGSize = CGSize(width: 40, height: 40)
     var showHidden = false {
         didSet { panes.values.forEach { $0.showHidden = showHidden } }
@@ -65,7 +92,8 @@ final class CanvasModel {
         let entries = graph.order.compactMap { pid -> WorkspaceSnapshot.PaneEntry? in
             guard let p = panes[pid] else { return nil }
             return .init(id: pid, state: PaneViewState(sort: p.sort, filterText: p.filterText,
-                                                       isFilterVisible: p.isFilterVisible))
+                                                       isFilterVisible: p.isFilterVisible,
+                                                       autoPreview: p.autoPreview))
         }
         return WorkspaceSnapshot(id: id, name: name, graph: graph, panes: entries,
                                  zoom: Double(zoom), offsetX: Double(offset.width), offsetY: Double(offset.height),
@@ -82,13 +110,20 @@ final class CanvasModel {
         graph = g
         showHidden = snap.showHidden
         panes = [:]
+        removeAllPreviews()
         for id in graph.order {
             guard let node = graph[id] else { continue }
+            if node.kind == .preview {
+                previews[id] = PreviewState(id: id, url: node.url)
+                previewRecency.append(id)
+                continue
+            }
             let p = PaneState(id: id, url: node.url, showHidden: snap.showHidden)
             let st = snap.state(for: id)
             p.sort = st.sort
             p.filterText = st.filterText
             p.isFilterVisible = st.isFilterVisible
+            p.autoPreview = st.autoPreview
             panes[id] = p
         }
         zoom = min(max(CGFloat(snap.zoom), Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
@@ -113,6 +148,7 @@ final class CanvasModel {
         if replacing {
             graph.removeAll()
             panes = [:]
+            removeAllPreviews()
             offset = CGSize(width: 40, height: 40)
         }
         let id = graph.addRoot(url)
@@ -143,6 +179,7 @@ final class CanvasModel {
     func closeAll() {
         graph.removeAll()
         panes = [:]
+        removeAllPreviews()
         activePane = nil
     }
 
@@ -158,17 +195,119 @@ final class CanvasModel {
 
     private func syncPanes() {
         panes = panes.filter { graph[$0.key] != nil }
+        let gone = previews.keys.filter { graph[$0] == nil }
+        guard !gone.isEmpty else { return }
+        for id in gone { previews[id]?.teardown(); previews[id] = nil }
+        previewRecency.removeAll { graph[$0] == nil }
+    }
+
+    private func removeAllPreviews() {
+        previews.values.forEach { $0.teardown() }
+        previews = [:]
+        previewRecency = []
+    }
+
+    // MARK: Previews
+
+    /// Shows `file` in the preview linked to `pane` (re-targeting its unpinned preview).
+    @discardableResult
+    func openPreview(_ file: URL, from pane: PaneID, pin: Bool = false, activate: Bool = false) -> PaneID? {
+        guard let id = graph.openPreview(file, from: pane, pin: pin) else { return nil }
+        syncPanes()
+        if let existing = previews[id] {
+            existing.retarget(file)
+        } else {
+            previews[id] = PreviewState(id: id, url: file)
+            revealRequest = id
+        }
+        touchPreview(id)
+        if activate { activePane = id }
+        return id
+    }
+
+    /// Option-Space: opens the preview for the selection, or closes the pane's unpinned
+    /// preview when it already shows the selection (or nothing previewable is selected).
+    func togglePreview(for pane: PaneState) {
+        let files = pane.selectedItems.filter { !$0.isFolder }
+        let file = files.first { $0.url == pane.cursor } ?? files.first
+        if let existing = graph.previewChild(of: pane.id),
+           file == nil || graph[existing]?.url.standardizedFileURL == file?.url.standardizedFileURL {
+            close(existing)
+            return
+        }
+        if let file { openPreview(file.url, from: pane.id) }
+    }
+
+    /// Called when a folder pane's selection changes: updates its preview if the
+    /// pane has auto-preview on, or if an unpinned preview is already open.
+    func selectionChanged(in pane: PaneState) {
+        guard pane.selection.count == 1, let url = pane.selection.first,
+              let item = pane.visibleItems.first(where: { $0.url == url }), !item.isFolder else { return }
+        if pane.autoPreview || graph.previewChild(of: pane.id) != nil {
+            openPreview(item.url, from: pane.id)
+        }
+    }
+
+    func activatePreview(_ id: PaneID) {
+        if activePane != id { activePane = id }
+        touchPreview(id)
+    }
+
+    func setPinned(_ id: PaneID, _ pinned: Bool) {
+        graph.setPinned(id, pinned)
+    }
+
+    /// Marks a preview as most recently used; the one pushed past the live cap
+    /// captures a snapshot first so it doesn't flash empty.
+    private func touchPreview(_ id: PaneID) {
+        guard previewRecency.first != id else { return }
+        var r = previewRecency
+        r.removeAll { $0 == id }
+        r.insert(id, at: 0)
+        if r.count > Self.maxLivePreviews { previews[r[Self.maxLivePreviews]]?.captureSnapshot() }
+        previewRecency = r
+    }
+
+    /// Whether a preview shows its live AppKit view (vs. a snapshot) right now.
+    func showsLive(_ p: PreviewState) -> Bool {
+        guard p.kind.usesNSView else { return true }
+        if isLowZoom { return false }
+        if isZooming && p.kind.freezesWhileZooming { return false }
+        return (previewRecency.firstIndex(of: p.id) ?? .max) < Self.maxLivePreviews
+    }
+
+    private func noteZooming() {
+        if !isZooming {
+            previews.values.filter { $0.kind.freezesWhileZooming }.forEach { $0.captureSnapshot() }
+            isZooming = true
+        }
+        zoomEndTask?.cancel()
+        zoomEndTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.isZooming = false
+        }
     }
 
     // MARK: Layout
 
     func paneSize(_ id: PaneID) -> CGSize {
         _ = settingsRevision
+        if let preview = previews[id] { return previewSize(preview) }
         let count = panes[id]?.visibleItems.count ?? 0
         let rows = min(max(count, Metrics.minRows), Metrics.maxRows)
         var h = Metrics.headerHeight + Metrics.columnHeaderHeight + CGFloat(rows) * Metrics.rowHeight + 6
         if panes[id]?.isFilterVisible == true { h += Metrics.filterHeight }
         return CGSize(width: Metrics.paneWidth, height: h)
+    }
+
+    private func previewSize(_ p: PreviewState) -> CGSize {
+        guard p.kind == .image, let px = p.pixelSize, px.width > 0, px.height > 0 else { return Metrics.previewSize }
+        let box = Metrics.previewImageBox, minC = Metrics.previewMinContent
+        let s = min(box.width / px.width, box.height / px.height, 1)
+        let w = max((px.width * s).rounded(), minC.width) + 12   // + image padding
+        let h = max((px.height * s).rounded(), minC.height) + 12
+        return CGSize(width: w, height: h + Metrics.headerHeight + 1)
     }
 
     /// Pane frames in canvas coordinates (before zoom/offset).
@@ -233,6 +372,7 @@ final class CanvasModel {
 
     func setZoom(_ z: CGFloat, around point: CGPoint? = nil) {
         let newZoom = min(max(z, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+        if newZoom != zoom { noteZooming() }
         if let p = point {
             // Keep the canvas point under `p` fixed on screen.
             let cx = (p.x - offset.width) / zoom, cy = (p.y - offset.height) / zoom
@@ -271,4 +411,7 @@ final class CanvasModel {
     // MARK: Active pane helpers
 
     var active: PaneState? { activePane.flatMap { panes[$0] } }
+    /// The active pane when it is a preview.
+    var activePreview: PreviewState? { activePane.flatMap { previews[$0] } }
+    var activeTitle: String { active?.title ?? activePreview?.title ?? "Arbor" }
 }

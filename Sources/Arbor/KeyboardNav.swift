@@ -22,7 +22,8 @@ extension PaneWindowController {
             return handlePreviewKey(event)
         }
         guard event.window === window, window.attachedSheet == nil,
-              panesHaveKeyFocus(in: window), model.active != nil else { return false }
+              panesHaveKeyFocus(in: window) else { return false }
+        if let preview = model.activePreview { return handlePreviewPaneKey(event, preview: preview, model: model) }
         guard let pane = model.active else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let shift = mods.contains(.shift)
@@ -33,6 +34,8 @@ extension PaneWindowController {
         switch event.keyCode {
         case KeyCode.space where mods.isEmpty:
             QuickLook.toggle()
+        case KeyCode.space where mods == [.option]:
+            model.togglePreview(for: pane)              // ⌥Space: preview pane
         case KeyCode.down where command && !shift:
             openSelection(in: pane, model: model)          // ⌘↓ opens
         case KeyCode.up where plain, KeyCode.down where plain:
@@ -69,6 +72,27 @@ extension PaneWindowController {
         }
         if handled { QuickLook.reloadIfVisible() }
         return handled
+    }
+
+    /// Keys while a preview pane is active. Everything not handled here goes to the
+    /// preview's own view (PDF/text scrolling, media controls).
+    private func handlePreviewPaneKey(_ event: NSEvent, preview: PreviewState, model: CanvasModel) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let parent = model.graph[preview.id]?.parent
+        switch event.keyCode {
+        case KeyCode.space where mods == [.option], KeyCode.escape where mods.isEmpty:
+            if event.keyCode == KeyCode.escape, QuickLook.isVisible { QuickLook.toggle(); return true }
+            model.close(preview.id)
+            if let parent { model.activePane = parent }
+        case KeyCode.space where mods.isEmpty:
+            if !preview.togglePlayback() { QuickLook.toggle() }
+        case KeyCode.left where mods.isEmpty:
+            guard let parent else { return false }
+            model.activePane = parent
+        default:
+            return false
+        }
+        return true
     }
 
     private func isTypeSelectable(_ chars: String) -> Bool {

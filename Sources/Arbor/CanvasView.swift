@@ -46,6 +46,12 @@ struct CanvasView: View {
             .onChange(of: model.activePane) { _, id in
                 if let id { withAnimation(.smooth) { model.reveal(id, in: geo.size) } }
             }
+            .onChange(of: model.revealRequest) { _, id in
+                guard let id else { return }
+                model.revealRequest = nil
+                // Wait one layout pass so the new pane has a frame.
+                DispatchQueue.main.async { withAnimation(.smooth) { model.reveal(id, in: geo.size) } }
+            }
         }
         .background(Color(nsColor: .underPageBackgroundColor))
     }
@@ -84,11 +90,18 @@ struct PaneLayer: View, Equatable {
     var body: some View {
         ZStack(alignment: .topLeading) {
             ForEach(order, id: \.self) { id in
-                if let pane = model.panes[id], let f = frames[id] {
-                    PaneView(model: model, pane: pane)
-                        .frame(width: f.width, height: f.height)
-                        .offset(x: f.minX, y: f.minY)
-                        .animation(.smooth(duration: 0.25), value: f)
+                if let f = frames[id] {
+                    if let pane = model.panes[id] {
+                        PaneView(model: model, pane: pane)
+                            .frame(width: f.width, height: f.height)
+                            .offset(x: f.minX, y: f.minY)
+                            .animation(.smooth(duration: 0.25), value: f)
+                    } else if let preview = model.previews[id] {
+                        PreviewPaneView(model: model, preview: preview)
+                            .frame(width: f.width, height: f.height)
+                            .offset(x: f.minX, y: f.minY)
+                            .animation(.smooth(duration: 0.25), value: f)
+                    }
                 }
             }
         }

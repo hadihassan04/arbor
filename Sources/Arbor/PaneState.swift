@@ -24,6 +24,8 @@ final class PaneState {
     /// Vertical scroll offset of the list, used to aim branch lines at rows.
     var scrollY: CGFloat = 0
     var isFilterVisible = false
+    /// Selecting a single file opens/updates this pane's linked preview pane.
+    var autoPreview = false
 
     private(set) var visibleItems: [FileItem] = []
 

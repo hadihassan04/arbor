@@ -34,7 +34,10 @@ struct PaneView: View {
         .contextMenu { PaneMenu(model: model, pane: pane) }
         .onDrop(of: [.fileURL], delegate: FileDropDelegate(destination: pane.url) { paneDropTargeted = $0 })
         .background(PaneWindowBridge(model: model))
-        .onChange(of: pane.selection) { if isActive { QuickLook.reloadIfVisible() } }
+        .onChange(of: pane.selection) {
+            if isActive { QuickLook.reloadIfVisible() }
+            model.selectionChanged(in: pane)
+        }
         .onChange(of: isActive) { _, active in if active { QuickLook.reloadIfVisible() } }
     }
 
@@ -61,11 +64,22 @@ struct PaneView: View {
             }
             .buttonStyle(.borderless)
             .help("Filter this folder")
+            Button { toggleAutoPreview() } label: {
+                Image(systemName: "sidebar.right")
+                    .foregroundStyle(pane.autoPreview ? accent : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help(pane.autoPreview ? "Stop previewing the selected file" : "Preview the selected file in a pane (⌥Space)")
             Text("\(pane.visibleItems.count)")
                 .font(.callout).monospacedDigit().foregroundStyle(.secondary)
         }
         .padding(.horizontal, 10)
         .frame(height: Metrics.headerHeight)
+    }
+
+    private func toggleAutoPreview() {
+        pane.autoPreview.toggle()
+        if pane.autoPreview { model.selectionChanged(in: pane) }
     }
 
     private var filterField: some View {

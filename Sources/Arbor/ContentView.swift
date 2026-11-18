@@ -26,7 +26,7 @@ struct ContentView: View {
                 Divider()
                 StatusBar(model: model)
             }
-            .navigationTitle(model.active?.title ?? "Arbor")
+            .navigationTitle(model.activeTitle)
             .toolbar { toolbar }
             .searchable(text: Bindable(model).searchText, placement: .toolbar, prompt: "Search")
         }
