@@ -17,6 +17,10 @@ final class PaneState {
     var selection: Set<URL> = []
     /// The row the user last clicked (anchor for shift-click ranges).
     var anchor: URL?
+    /// The moving end of the selection (keyboard focus row). Kept scrolled into view.
+    var cursor: URL?
+    /// Row whose name is being edited inline, if any.
+    var renaming: URL?
     /// Vertical scroll offset of the list, used to aim branch lines at rows.
     var scrollY: CGFloat = 0
     var isFilterVisible = false
@@ -89,13 +93,67 @@ final class PaneState {
         if shift, let a = anchor, let i = index(of: a), let j = index(of: item.url) {
             let range = visibleItems[min(i, j)...max(i, j)].map(\.url)
             selection = command ? selection.union(range) : Set(range)
+            cursor = item.url
         } else if command {
             if selection.contains(item.url) { selection.remove(item.url) } else { selection.insert(item.url) }
             anchor = item.url
+            cursor = item.url
         } else {
             selection = [item.url]
             anchor = item.url
+            cursor = item.url
         }
+    }
+
+    /// Moves the keyboard cursor by `delta` rows; `extend` grows the selection from the anchor.
+    func moveSelection(by delta: Int, extend: Bool = false) {
+        guard !visibleItems.isEmpty else { return }
+        let current = cursor.flatMap(index(of:))
+            ?? (delta > 0 ? selectedIndices.last : selectedIndices.first)
+        let next: Int
+        if let current {
+            next = min(max(current + delta, 0), visibleItems.count - 1)
+        } else {
+            next = delta > 0 ? 0 : visibleItems.count - 1
+        }
+        select(index: next, extend: extend)
+    }
+
+    func selectFirst() { if !visibleItems.isEmpty { select(index: 0, extend: false) } }
+    func selectLast() { if !visibleItems.isEmpty { select(index: visibleItems.count - 1, extend: false) } }
+
+    private func select(index next: Int, extend: Bool) {
+        let url = visibleItems[next].url
+        if extend, let a = anchor, let i = index(of: a) {
+            selection = Set(visibleItems[min(i, next)...max(i, next)].map(\.url))
+        } else {
+            selection = [url]
+            anchor = url
+        }
+        cursor = url
+    }
+
+    func selectAll() {
+        selection = Set(visibleItems.map(\.url))
+    }
+
+    func clearSelection() {
+        selection = []
+        cursor = nil
+    }
+
+    /// Type-to-select: jumps to the first row whose name starts with `prefix`
+    /// (case/diacritic-insensitive), or else the first name that sorts after it.
+    func typeSelect(_ prefix: String) {
+        guard !prefix.isEmpty else { return }
+        let opts: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        let i = visibleItems.firstIndex { $0.name.range(of: prefix, options: opts.union(.anchored)) != nil }
+            ?? visibleItems.firstIndex { $0.name.compare(prefix, options: opts) == .orderedDescending }
+        if let i { select(index: i, extend: false) }
+    }
+
+    private var selectedIndices: [Int] {
+        visibleItems.indices.filter { selection.contains(visibleItems[$0].url) }
     }
 
     var selectedItems: [FileItem] { visibleItems.filter { selection.contains($0.url) } }

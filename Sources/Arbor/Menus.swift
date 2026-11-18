@@ -22,6 +22,7 @@ struct ItemMenu: View {
         } else {
             Button("Open") { NSWorkspace.shared.open(item.url) }
         }
+        Button("Quick Look") { QuickLook.show(targets, in: pane, model: model) }
         Divider()
         Button("Rename") { startRename() }
         Button("Move to Trash") { FileOps.trash(targets) { pane.reload() } }

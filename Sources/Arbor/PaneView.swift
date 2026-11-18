@@ -33,6 +33,9 @@ struct PaneView: View {
         .simultaneousGesture(TapGesture().onEnded { model.activePane = pane.id })
         .contextMenu { PaneMenu(model: model, pane: pane) }
         .onDrop(of: [.fileURL], delegate: FileDropDelegate(destination: pane.url) { paneDropTargeted = $0 })
+        .background(PaneWindowBridge(model: model))
+        .onChange(of: pane.selection) { if isActive { QuickLook.reloadIfVisible() } }
+        .onChange(of: isActive) { _, active in if active { QuickLook.reloadIfVisible() } }
     }
 
     // MARK: Header
@@ -191,12 +194,23 @@ struct PaneView: View {
     private func click(_ item: FileItem) {
         let flags = NSEvent.modifierFlags
         model.activePane = pane.id
+        takeKeyFocus()
         let command = flags.contains(.command), shift = flags.contains(.shift)
         pane.click(item, command: command, shift: shift)
         // Plain click opens a folder as a new pane next to its siblings;
         // ⌥-click replaces the unpinned siblings. ⌘/⇧-click only select.
         if item.isFolder, !command, !shift {
             model.openFolder(item, from: pane.id, pin: !flags.contains(.option))
+        }
+    }
+
+    /// Ends editing in any text field (e.g. the filter) or list (the sidebar) so that
+    /// arrow keys, space and type-to-select go to the panes after a row click.
+    private func takeKeyFocus() {
+        guard renaming == nil, let window = NSApp.keyWindow else { return }
+        switch window.firstResponder {
+        case is NSText, is NSTableView, is NSCollectionView: window.makeFirstResponder(nil)
+        default: break
         }
     }
 
