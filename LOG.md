@@ -27,3 +27,11 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   per-pane filter, selection (click/⌘/⇧), rename, trash, new folder, reveal,
   copy path, status bar with free space. 13 core tests pass.
   Known bug: symlinked folders render as small files.
+- **lead** — BUG (user report: app froze): branch-line Canvas was framed at
+  100,000×100,000 pt → multi-GB backing store (RSS 3.5 GB) and render stalls.
+  Fixed by sizing it to the pane layout bounds. RSS now ~150 MB; zoom stress OK.
+- **lead** — Spawned 4 parallel agents in isolated worktrees: core-features
+  (compare/duplicates/batch rename + symlink fix), index-search (SQLite FTS
+  index, crawler, FSEvents watcher, query syntax), ui-interactions (drag & drop,
+  transfers, Quick Look, keyboard nav, auto-refresh, Open in Finder/Open With),
+  app-shell (workspaces, settings, URL scheme, Services, default folder viewer).

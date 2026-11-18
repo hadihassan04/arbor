@@ -22,7 +22,8 @@ struct CanvasView: View {
                     .onTapGesture { model.active?.selection = [] }
 
                 ZStack(alignment: .topLeading) {
-                    BranchLines(connectors: model.connectors(frames: frames))
+                    BranchLines(connectors: model.connectors(frames: frames),
+                                size: TreeLayout.bounds(frames).size)
                         .allowsHitTesting(false)
                     ForEach(model.graph.order, id: \.self) { id in
                         if let pane = model.panes[id], let f = frames[id] {
@@ -101,6 +102,7 @@ struct DotGrid: View {
 /// Curved connectors from a parent row to a child pane.
 struct BranchLines: View {
     let connectors: [CanvasModel.Connector]
+    let size: CGSize
 
     var body: some View {
         Canvas { ctx, _ in
@@ -114,7 +116,9 @@ struct BranchLines: View {
                 ctx.stroke(p, with: .color(c.color), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
             }
         }
-        .frame(width: 100_000, height: 100_000, alignment: .topLeading)
+        // Only as large as the panes' bounding box (layout starts at the origin).
+        // An oversized Canvas allocates a huge backing store and stalls rendering.
+        .frame(width: max(size.width, 1), height: max(size.height, 1), alignment: .topLeading)
     }
 }
 
