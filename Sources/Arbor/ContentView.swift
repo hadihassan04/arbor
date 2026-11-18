@@ -1,0 +1,77 @@
+import AppKit
+import ArborCore
+import SwiftUI
+
+struct ContentView: View {
+    @ViewState private var model = CanvasModel()
+    @ViewState private var canvasSize: CGSize = .zero
+
+    var body: some View {
+        NavigationSplitView {
+            SidebarView(model: model)
+                .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
+        } detail: {
+            VStack(spacing: 0) {
+                CanvasView(model: model, viewSize: $canvasSize)
+                Divider()
+                StatusBar(model: model)
+            }
+            .navigationTitle(model.active?.title ?? "Arbor")
+            .toolbar { toolbar }
+        }
+        .focusedSceneValue(\.canvasModel, model)
+        .focusedSceneValue(\.canvasSize, canvasSize)
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button { model.fitToWindow(canvasSize) } label: {
+                Label("Fit to Window", systemImage: "arrow.up.left.and.arrow.down.right")
+            }
+            .help("Fit all panes into the window")
+
+            ControlGroup {
+                Button { model.zoomOut() } label: { Label("Zoom Out", systemImage: "minus") }
+                Button { model.resetZoom() } label: {
+                    Text("\(Int((model.zoom * 100).rounded())) %").monospacedDigit().frame(minWidth: 44)
+                }
+                .help("Actual size")
+                Button { model.zoomIn() } label: { Label("Zoom In", systemImage: "plus") }
+            }
+
+            Toggle(isOn: $model.showHidden) {
+                Label("Show Hidden Files", systemImage: model.showHidden ? "eye" : "eye.slash")
+            }
+            .help("Show hidden files")
+
+            Button { addRoot() } label: { Label("Add Root", systemImage: "plus.rectangle.on.rectangle") }
+                .help("Add a folder as another root of the graph")
+        }
+    }
+
+    private func addRoot() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls { model.openRoot(url, replacing: false) }
+    }
+}
+
+// MARK: Focused values so menu commands can reach the window's model
+
+struct CanvasModelKey: FocusedValueKey { typealias Value = CanvasModel }
+struct CanvasSizeKey: FocusedValueKey { typealias Value = CGSize }
+
+extension FocusedValues {
+    var canvasModel: CanvasModel? {
+        get { self[CanvasModelKey.self] }
+        set { self[CanvasModelKey.self] = newValue }
+    }
+    var canvasSize: CGSize? {
+        get { self[CanvasSizeKey.self] }
+        set { self[CanvasSizeKey.self] = newValue }
+    }
+}

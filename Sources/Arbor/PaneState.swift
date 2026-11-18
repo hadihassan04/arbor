@@ -1,0 +1,90 @@
+import ArborCore
+import Foundation
+import Observation
+
+/// Live contents and view state of one pane on the canvas.
+@MainActor @Observable
+final class PaneState {
+    let id: PaneID
+    private(set) var url: URL
+    private(set) var items: [FileItem] = []
+    private(set) var isLoading = false
+    private(set) var error: String?
+
+    var sort = FileSortOrder() { didSet { recompute() } }
+    var filterText = "" { didSet { recompute() } }
+    var showHidden = false { didSet { if oldValue != showHidden { reload() } } }
+    var selection: Set<URL> = []
+    /// The row the user last clicked (anchor for shift-click ranges).
+    var anchor: URL?
+    /// Vertical scroll offset of the list, used to aim branch lines at rows.
+    var scrollY: CGFloat = 0
+    var isFilterVisible = false
+
+    private(set) var visibleItems: [FileItem] = []
+
+    init(id: PaneID, url: URL, showHidden: Bool) {
+        self.id = id
+        self.url = url
+        self.showHidden = showHidden
+        reload()
+    }
+
+    var title: String {
+        url.path == "/" ? (FileManager.default.displayName(atPath: "/")) : FileManager.default.displayName(atPath: url.path)
+    }
+
+    func retarget(_ newURL: URL) {
+        url = newURL
+        selection = []
+        scrollY = 0
+        reload()
+    }
+
+    func reload() {
+        isLoading = true
+        let target = url, hidden = showHidden
+        Task {
+            do {
+                let loaded = try await DirectoryLoader.load(target, showHidden: hidden)
+                guard target == self.url else { return }
+                self.items = loaded
+                self.error = nil
+            } catch {
+                guard target == self.url else { return }
+                self.items = []
+                self.error = error.localizedDescription
+            }
+            self.isLoading = false
+            self.recompute()
+        }
+    }
+
+    func index(of url: URL) -> Int? {
+        visibleItems.firstIndex { $0.url == url }
+    }
+
+    private func recompute() {
+        let q = FilterQuery(filterText)
+        let filtered = q.isEmpty ? items : items.filter(q.matches)
+        visibleItems = sort.sorted(filtered)
+        selection.formIntersection(Set(visibleItems.map(\.url)))
+    }
+
+    // MARK: Selection
+
+    func click(_ item: FileItem, command: Bool, shift: Bool) {
+        if shift, let a = anchor, let i = index(of: a), let j = index(of: item.url) {
+            let range = visibleItems[min(i, j)...max(i, j)].map(\.url)
+            selection = command ? selection.union(range) : Set(range)
+        } else if command {
+            if selection.contains(item.url) { selection.remove(item.url) } else { selection.insert(item.url) }
+            anchor = item.url
+        } else {
+            selection = [item.url]
+            anchor = item.url
+        }
+    }
+
+    var selectedItems: [FileItem] { visibleItems.filter { selection.contains($0.url) } }
+}

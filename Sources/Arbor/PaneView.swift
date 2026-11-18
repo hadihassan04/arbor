@@ -1,0 +1,212 @@
+import AppKit
+import ArborCore
+import SwiftUI
+
+/// One folder on the canvas: header, optional filter, column headers, rows.
+struct PaneView: View {
+    let model: CanvasModel
+    @Bindable var pane: PaneState
+    @ViewState private var renaming: URL?
+    @ViewState private var renameText = ""
+
+    private var isActive: Bool { model.activePane == pane.id }
+    private var accent: Color { model.color(of: pane.id) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            if pane.isFilterVisible { filterField }
+            columnHeaders
+            Divider()
+            rows
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(accent.opacity(isActive ? 1 : 0.55), lineWidth: isActive ? 2.5 : 1.5)
+        )
+        .shadow(color: .black.opacity(0.18), radius: isActive ? 10 : 4, y: 2)
+        .simultaneousGesture(TapGesture().onEnded { model.activePane = pane.id })
+        .contextMenu { PaneMenu(model: model, pane: pane) }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            if model.graph[pane.id]?.parent != nil {
+                Button { model.close(pane.id) } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .help("Close pane")
+            } else {
+                Button { model.goUp(pane.id) } label: { Image(systemName: "chevron.up") }
+                    .buttonStyle(.borderless)
+                    .help("Enclosing folder")
+            }
+            Spacer(minLength: 0)
+            Image(nsImage: NSWorkspace.shared.icon(forFile: pane.url.path))
+                .resizable().frame(width: 18, height: 18)
+            Text(pane.title).font(.headline).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            Button { pane.isFilterVisible.toggle(); if !pane.isFilterVisible { pane.filterText = "" } } label: {
+                Image(systemName: pane.filterText.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+            }
+            .buttonStyle(.borderless)
+            .help("Filter this folder")
+            Text("\(pane.visibleItems.count)")
+                .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: Metrics.headerHeight)
+    }
+
+    private var filterField: some View {
+        TextField("Filter: name  .pdf  >10mb  <500kb  /folder", text: $pane.filterText)
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.small)
+            .padding(.horizontal, 8)
+            .frame(height: Metrics.filterHeight)
+    }
+
+    // MARK: Columns
+
+    private var columnHeaders: some View {
+        HStack(spacing: 0) {
+            columnButton(.name).frame(maxWidth: .infinity, alignment: .leading)
+            columnButton(.size).frame(width: 70, alignment: .trailing)
+            columnButton(.dateModified).frame(width: 130, alignment: .leading).padding(.leading, 10)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10)
+        .frame(height: Metrics.columnHeaderHeight)
+    }
+
+    private func columnButton(_ key: SortKey) -> some View {
+        Button { pane.sort.toggle(key) } label: {
+            HStack(spacing: 2) {
+                Text(key.title)
+                if pane.sort.key == key {
+                    Image(systemName: pane.sort.ascending ? "chevron.up" : "chevron.down").font(.caption2)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Rows
+
+    @ViewBuilder private var rows: some View {
+        if let error = pane.error {
+            ContentUnavailableView("Can't Open Folder", systemImage: "lock", description: Text(error))
+                .font(.caption)
+        } else if pane.visibleItems.isEmpty && !pane.isLoading {
+            Text(pane.filterText.isEmpty ? "Empty folder" : "Nothing matches the filter")
+                .font(.callout).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0) {
+                    ForEach(pane.visibleItems) { item in
+                        row(item)
+                    }
+                }
+                .padding(.bottom, 4)
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
+                pane.scrollY = y
+            }
+        }
+    }
+
+    private func row(_ item: FileItem) -> some View {
+        let selected = pane.selection.contains(item.url)
+        let branch = model.childBranchColor(for: item, in: pane.id)
+        return HStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+                    .resizable().frame(width: 16, height: 16)
+                if renaming == item.url {
+                    TextField("Name", text: $renameText)
+                        .textFieldStyle(.plain)
+                        .onSubmit { commitRename(item) }
+                        .onExitCommand { renaming = nil }
+                } else {
+                    Text(item.name).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(item.isFolder ? "--" : Formatters.size(item.size ?? 0))
+                .frame(width: 70, alignment: .trailing)
+                .foregroundStyle(selected ? .primary : .secondary)
+            Text(item.dateModified.map(Formatters.date) ?? "")
+                .frame(width: 130, alignment: .leading).padding(.leading, 10)
+                .foregroundStyle(selected ? .primary : .secondary)
+            if item.isFolder {
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).frame(width: 10)
+            } else {
+                Spacer().frame(width: 10)
+            }
+        }
+        .font(.system(size: 12))
+        .monospacedDigit()
+        .padding(.horizontal, 10)
+        .frame(height: Metrics.rowHeight)
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(isActive ? 0.85 : 0.35))
+                    .padding(.horizontal, 4)
+            } else if let branch {
+                RoundedRectangle(cornerRadius: 5).fill(branch.opacity(0.28)).padding(.horizontal, 4)
+            }
+        }
+        .foregroundStyle(selected && isActive ? Color.white : Color.primary)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { open(item) }
+        .simultaneousGesture(TapGesture(count: 1).onEnded { click(item) })
+        .contextMenu { ItemMenu(model: model, pane: pane, item: item, startRename: { startRename(item) }) }
+        .draggable(item.url)
+    }
+
+    private func click(_ item: FileItem) {
+        let flags = NSEvent.modifierFlags
+        model.activePane = pane.id
+        pane.click(item, command: flags.contains(.command), shift: flags.contains(.shift))
+        if item.isFolder, !flags.contains(.shift), pane.selection == [item.url] || flags.contains(.command) {
+            model.openFolder(item, from: pane.id, pin: flags.contains(.command))
+        }
+    }
+
+    private func open(_ item: FileItem) {
+        if item.isFolder {
+            model.openFolder(item, from: pane.id, pin: false)
+        } else {
+            NSWorkspace.shared.open(item.url)
+        }
+    }
+
+    private func startRename(_ item: FileItem) {
+        renameText = item.name
+        renaming = item.url
+    }
+
+    private func commitRename(_ item: FileItem) {
+        defer { renaming = nil }
+        let newName = renameText.trimmingCharacters(in: .whitespaces)
+        guard !newName.isEmpty, newName != item.name else { return }
+        FileOps.rename(item.url, to: newName) { pane.reload() }
+    }
+}
+
+enum Formatters {
+    static func size(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    static func date(_ d: Date) -> String {
+        if Calendar.current.isDateInToday(d) {
+            return "Today " + d.formatted(date: .omitted, time: .shortened)
+        }
+        return d.formatted(date: .numeric, time: .shortened)
+    }
+}

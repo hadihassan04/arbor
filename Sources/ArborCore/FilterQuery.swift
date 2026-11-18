@@ -1,0 +1,70 @@
+import Foundation
+
+/// A small per-pane filter language. Space-separated terms, all must match:
+/// - `report`      name contains "report" (case-insensitive)
+/// - `.pdf`        extension is pdf
+/// - `>10mb`       file larger than 10 MB (units: b, kb, mb, gb, tb; base 1000)
+/// - `<500kb`      file smaller than 500 KB
+/// - `/folder`     only folders;  `/file` only files
+public struct FilterQuery: Equatable, Sendable {
+    public enum Term: Equatable, Sendable {
+        case text(String)
+        case ext(String)
+        case largerThan(Int64)
+        case smallerThan(Int64)
+        case onlyFolders
+        case onlyFiles
+    }
+
+    public let terms: [Term]
+
+    public init(_ string: String) {
+        terms = string.split(whereSeparator: \.isWhitespace).map { Self.parse(String($0)) }
+    }
+
+    public var isEmpty: Bool { terms.isEmpty }
+
+    public func matches(_ item: FileItem) -> Bool {
+        terms.allSatisfy { term in
+            switch term {
+            case .text(let t):
+                return item.name.range(of: t, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            case .ext(let e):
+                return item.fileExtension == e
+            case .largerThan(let n):
+                return !item.isFolder && (item.size ?? 0) > n
+            case .smallerThan(let n):
+                return !item.isFolder && (item.size ?? 0) < n
+            case .onlyFolders:
+                return item.isFolder
+            case .onlyFiles:
+                return !item.isFolder
+            }
+        }
+    }
+
+    static func parse(_ raw: String) -> Term {
+        let s = raw.lowercased()
+        if s == "/folder" || s == "/folders" { return .onlyFolders }
+        if s == "/file" || s == "/files" { return .onlyFiles }
+        if s.count > 1, s.hasPrefix("."), !s.dropFirst().contains(".") {
+            return .ext(String(s.dropFirst()))
+        }
+        if let first = s.first, first == ">" || first == "<", let bytes = parseSize(String(s.dropFirst())) {
+            return first == ">" ? .largerThan(bytes) : .smallerThan(bytes)
+        }
+        return .text(raw)
+    }
+
+    /// "10mb" → 10_000_000. Returns nil when not a size.
+    public static func parseSize(_ s: String) -> Int64? {
+        let units: [(String, Double)] = [("tb", 1e12), ("gb", 1e9), ("mb", 1e6), ("kb", 1e3), ("k", 1e3), ("m", 1e6), ("g", 1e9), ("b", 1)]
+        for (suffix, mult) in units where s.hasSuffix(suffix) {
+            let num = s.dropLast(suffix.count).replacingOccurrences(of: ",", with: ".")
+            guard let v = Double(num), v >= 0 else { return nil }
+            return Int64(v * mult)
+        }
+        if let v = Double(s), v >= 0 { return Int64(v) }
+        return nil
+    }
+}

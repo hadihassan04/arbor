@@ -1,0 +1,73 @@
+import Foundation
+
+/// Metadata for one entry in a folder.
+public struct FileItem: Identifiable, Hashable, Sendable {
+    public var id: URL { url }
+    public let url: URL
+    public let name: String
+    public let isDirectory: Bool
+    /// Bundles like `.app` are directories on disk but behave like files.
+    public let isPackage: Bool
+    public let isHidden: Bool
+    public let isSymlink: Bool
+    /// Byte size for files; `nil` for folders (computed lazily elsewhere).
+    public let size: Int64?
+    public let dateModified: Date?
+    public let dateCreated: Date?
+    public let kind: String?
+
+    public init(
+        url: URL,
+        name: String? = nil,
+        isDirectory: Bool,
+        isPackage: Bool = false,
+        isHidden: Bool = false,
+        isSymlink: Bool = false,
+        size: Int64? = nil,
+        dateModified: Date? = nil,
+        dateCreated: Date? = nil,
+        kind: String? = nil
+    ) {
+        self.url = url
+        self.name = name ?? url.lastPathComponent
+        self.isDirectory = isDirectory
+        self.isPackage = isPackage
+        self.isHidden = isHidden
+        self.isSymlink = isSymlink
+        self.size = size
+        self.dateModified = dateModified
+        self.dateCreated = dateCreated
+        self.kind = kind
+    }
+
+    /// True for folders the user can navigate into (not packages).
+    public var isFolder: Bool { isDirectory && !isPackage }
+
+    /// Lowercased extension without the dot, or "" if none.
+    public var fileExtension: String { url.pathExtension.lowercased() }
+}
+
+extension FileItem {
+    static let resourceKeys: [URLResourceKey] = [
+        .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey,
+        .fileSizeKey, .totalFileAllocatedSizeKey,
+        .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey,
+    ]
+
+    /// Reads metadata for a URL. Missing values stay `nil`.
+    public init(url: URL) throws {
+        let v = try url.resourceValues(forKeys: Set(Self.resourceKeys))
+        let isDir = v.isDirectory ?? false
+        self.init(
+            url: url,
+            isDirectory: isDir,
+            isPackage: v.isPackage ?? false,
+            isHidden: v.isHidden ?? url.lastPathComponent.hasPrefix("."),
+            isSymlink: v.isSymbolicLink ?? false,
+            size: isDir ? nil : Int64(v.fileSize ?? 0),
+            dateModified: v.contentModificationDate,
+            dateCreated: v.creationDate,
+            kind: v.localizedTypeDescription
+        )
+    }
+}

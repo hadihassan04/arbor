@@ -1,0 +1,93 @@
+import AppKit
+import ArborCore
+import SwiftUI
+
+/// Context menu for a row.
+struct ItemMenu: View {
+    let model: CanvasModel
+    let pane: PaneState
+    let item: FileItem
+    let startRename: () -> Void
+
+    /// Acts on the whole selection if the clicked row is part of it.
+    private var targets: [URL] {
+        pane.selection.contains(item.url) ? pane.selectedItems.map(\.url) : [item.url]
+    }
+
+    var body: some View {
+        if item.isFolder {
+            Button("Open as Pane") { model.openFolder(item, from: pane.id, pin: false) }
+            Button("Open as Extra Branch") { model.openFolder(item, from: pane.id, pin: true) }
+            Button("Open as Root") { model.openRoot(item.url, replacing: false) }
+        } else {
+            Button("Open") { NSWorkspace.shared.open(item.url) }
+        }
+        Divider()
+        Button("Rename") { startRename() }
+        Button("Move to Trash") { FileOps.trash(targets) { pane.reload() } }
+        Divider()
+        Button("Show in Finder") { FileOps.reveal(targets) }
+        Button("Copy Path") { FileOps.copyPaths(targets) }
+    }
+}
+
+/// Context menu for empty space in a pane.
+struct PaneMenu: View {
+    let model: CanvasModel
+    let pane: PaneState
+
+    var body: some View {
+        Button("New Folder") { if FileOps.newFolder(in: pane.url) != nil { pane.reload() } }
+        Button("Refresh") { pane.reload() }
+        Divider()
+        Button("Enclosing Folder") { model.goUp(pane.id) }
+        Button("Show in Finder") { FileOps.reveal([pane.url]) }
+        Button("Copy Path") { FileOps.copyPaths([pane.url]) }
+        if model.graph[pane.id]?.parent != nil {
+            Divider()
+            Button("Close Pane") { model.close(pane.id) }
+        }
+    }
+}
+
+/// Menu-bar commands. They act on the focused window's canvas.
+struct ArborCommands: Commands {
+    @FocusedValue(\.canvasModel) private var model
+    @FocusedValue(\.canvasSize) private var size
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("New Folder") {
+                if let p = model?.active, FileOps.newFolder(in: p.url) != nil { p.reload() }
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
+            .disabled(model?.active == nil)
+
+            Button("Close Pane") { if let id = model?.activePane { model?.close(id) } }
+                .keyboardShortcut("w", modifiers: [.command, .option])
+                .disabled(model?.activePane == nil)
+        }
+        CommandGroup(after: .pasteboard) {
+            Button("Move to Trash") {
+                if let p = model?.active { FileOps.trash(p.selectedItems.map(\.url)) { p.reload() } }
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+            .disabled(model?.active?.selection.isEmpty ?? true)
+        }
+        CommandMenu("Canvas") {
+            Button("Zoom In") { model?.zoomIn() }.keyboardShortcut("+", modifiers: .command)
+            Button("Zoom Out") { model?.zoomOut() }.keyboardShortcut("-", modifiers: .command)
+            Button("Actual Size") { model?.resetZoom() }.keyboardShortcut("0", modifiers: .command)
+            Button("Fit to Window") { if let size { model?.fitToWindow(size) } }
+                .keyboardShortcut("9", modifiers: .command)
+            Divider()
+            Button("Filter Active Pane") { model?.active?.isFilterVisible.toggle() }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+            Button("Refresh") { model?.active?.reload() }.keyboardShortcut("r", modifiers: .command)
+            Button("Enclosing Folder") { if let id = model?.activePane { model?.goUp(id) } }
+                .keyboardShortcut(.upArrow, modifiers: .command)
+            Divider()
+            Button("Close All Panes") { model?.closeAll() }
+        }
+    }
+}
