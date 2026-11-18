@@ -6,8 +6,8 @@ import SwiftUI
 struct PaneView: View {
     let model: CanvasModel
     @Bindable var pane: PaneState
-    @ViewState private var renaming: URL?
     @ViewState private var renameText = ""
+    @FocusState private var renameFocused: Bool
     /// Folder row currently under a drag, or the pane itself while a drag hovers its background.
     @ViewState private var dropRow: URL?
     @ViewState private var paneDropTargeted = false
@@ -113,16 +113,22 @@ struct PaneView: View {
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
-                    ForEach(pane.visibleItems) { item in
-                        row(item)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 0) {
+                        ForEach(pane.visibleItems) { item in
+                            row(item).id(item.url)
+                        }
                     }
+                    .padding(.bottom, 4)
                 }
-                .padding(.bottom, 4)
-            }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
-                pane.scrollY = y
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
+                    pane.scrollY = y
+                }
+                // Keep the keyboard cursor row visible (minimal scroll).
+                .onChange(of: pane.cursor) { _, url in
+                    if let url { proxy.scrollTo(url) }
+                }
             }
         }
     }
@@ -134,11 +140,13 @@ struct PaneView: View {
             HStack(spacing: 6) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                     .resizable().frame(width: 16, height: 16)
-                if renaming == item.url {
+                if pane.renaming == item.url {
                     TextField("Name", text: $renameText)
                         .textFieldStyle(.plain)
+                        .focused($renameFocused)
+                        .onAppear { renameText = item.name; renameFocused = true }
                         .onSubmit { commitRename(item) }
-                        .onExitCommand { renaming = nil }
+                        .onExitCommand { pane.renaming = nil }
                 } else {
                     Text(item.name).lineLimit(1).truncationMode(.middle)
                 }
@@ -183,7 +191,7 @@ struct PaneView: View {
 
     /// Drags the whole selection if the row is part of it, otherwise just the row.
     private func beginDrag(_ item: FileItem) {
-        guard !FileDragSource.shared.isDragging, renaming == nil else { return }
+        guard !FileDragSource.shared.isDragging, pane.renaming == nil else { return }
         if !pane.selection.contains(item.url) {
             pane.click(item, command: false, shift: false)
         }
@@ -207,7 +215,7 @@ struct PaneView: View {
     /// Ends editing in any text field (e.g. the filter) or list (the sidebar) so that
     /// arrow keys, space and type-to-select go to the panes after a row click.
     private func takeKeyFocus() {
-        guard renaming == nil, let window = NSApp.keyWindow else { return }
+        guard pane.renaming == nil, let window = NSApp.keyWindow else { return }
         switch window.firstResponder {
         case is NSText, is NSTableView, is NSCollectionView: window.makeFirstResponder(nil)
         default: break
@@ -224,14 +232,20 @@ struct PaneView: View {
 
     private func startRename(_ item: FileItem) {
         renameText = item.name
-        renaming = item.url
+        pane.renaming = item.url
     }
 
     private func commitRename(_ item: FileItem) {
-        defer { renaming = nil }
+        defer { pane.renaming = nil }
         let newName = renameText.trimmingCharacters(in: .whitespaces)
         guard !newName.isEmpty, newName != item.name else { return }
-        FileOps.rename(item.url, to: newName) { pane.reload() }
+        let newURL = item.url.deletingLastPathComponent().appendingPathComponent(newName)
+        FileOps.rename(item.url, to: newName) {
+            pane.selection = [newURL]
+            pane.anchor = newURL
+            pane.cursor = newURL
+            pane.reload()
+        }
     }
 }
 

@@ -58,6 +58,12 @@ struct ArborCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
+            Button("Open") {
+                if let m = model, let p = m.active { KeyboardActions.openSelection(in: p, model: m) }
+            }
+            .keyboardShortcut("o", modifiers: .command)
+            .disabled(model?.active?.selection.isEmpty ?? true)
+
             Button("New Folder") {
                 if let p = model?.active, FileOps.newFolder(in: p.url) != nil { p.reload() }
             }

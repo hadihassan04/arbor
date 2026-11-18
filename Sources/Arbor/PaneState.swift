@@ -45,6 +45,8 @@ final class PaneState {
     func retarget(_ newURL: URL) {
         url = newURL
         selection = []
+        cursor = nil
+        renaming = nil
         scrollY = 0
         reload()
         watch()
