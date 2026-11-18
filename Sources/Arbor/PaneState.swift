@@ -23,11 +23,15 @@ final class PaneState {
 
     private(set) var visibleItems: [FileItem] = []
 
+    /// Keeps the listing in sync with the disk. Released (and its fd closed) with the pane.
+    @ObservationIgnored private var watcher: FolderWatcher?
+
     init(id: PaneID, url: URL, showHidden: Bool) {
         self.id = id
         self.url = url
         self.showHidden = showHidden
         reload()
+        watch()
     }
 
     var title: String {
@@ -39,6 +43,14 @@ final class PaneState {
         selection = []
         scrollY = 0
         reload()
+        watch()
+    }
+
+    private func watch() {
+        watcher?.stop()
+        watcher = FolderWatcher(url: url) { [weak self] in
+            Task { @MainActor in self?.reload() }
+        }
     }
 
     func reload() {
