@@ -8,6 +8,9 @@ struct PaneView: View {
     @Bindable var pane: PaneState
     @ViewState private var renaming: URL?
     @ViewState private var renameText = ""
+    /// Folder row currently under a drag, or the pane itself while a drag hovers its background.
+    @ViewState private var dropRow: URL?
+    @ViewState private var paneDropTargeted = false
 
     private var isActive: Bool { model.activePane == pane.id }
     private var accent: Color { model.color(of: pane.id) }
@@ -23,11 +26,13 @@ struct PaneView: View {
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(accent.opacity(isActive ? 1 : 0.55), lineWidth: isActive ? 2.5 : 1.5)
+                .strokeBorder(accent.opacity(isActive || paneDropTargeted ? 1 : 0.55),
+                              lineWidth: paneDropTargeted ? 4 : isActive ? 2.5 : 1.5)
         )
         .shadow(color: .black.opacity(isActive ? 0.22 : 0.12), radius: 3, y: 1)
         .simultaneousGesture(TapGesture().onEnded { model.activePane = pane.id })
         .contextMenu { PaneMenu(model: model, pane: pane) }
+        .onDrop(of: [.fileURL], delegate: FileDropDelegate(destination: pane.url) { paneDropTargeted = $0 })
     }
 
     // MARK: Header
@@ -153,7 +158,11 @@ struct PaneView: View {
         .padding(.horizontal, 10)
         .frame(height: Metrics.rowHeight)
         .background {
-            if selected {
+            if dropRow == item.url {
+                RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2)
+                    .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
+                    .padding(.horizontal, 4)
+            } else if selected {
                 RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(isActive ? 0.85 : 0.35))
                     .padding(.horizontal, 4)
             } else if let branch {
@@ -164,8 +173,19 @@ struct PaneView: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { open(item) }
         .simultaneousGesture(TapGesture(count: 1).onEnded { click(item) })
+        .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in beginDrag(item) })
         .contextMenu { ItemMenu(model: model, pane: pane, item: item, startRename: { startRename(item) }) }
-        .draggable(item.url)
+        .modifier(FolderDropTarget(item: item, targeted: $dropRow))
+    }
+
+    /// Drags the whole selection if the row is part of it, otherwise just the row.
+    private func beginDrag(_ item: FileItem) {
+        guard !FileDragSource.shared.isDragging, renaming == nil else { return }
+        if !pane.selection.contains(item.url) {
+            pane.click(item, command: false, shift: false)
+        }
+        model.activePane = pane.id
+        FileDragSource.shared.begin(pane.selectedItems.map(\.url))
     }
 
     private func click(_ item: FileItem) {
@@ -211,5 +231,21 @@ enum Formatters {
             return "Today " + d.formatted(date: .omitted, time: .shortened)
         }
         return d.formatted(date: .numeric, time: .shortened)
+    }
+}
+
+/// Makes folder rows accept drops into that folder (highlighting the row).
+private struct FolderDropTarget: ViewModifier {
+    let item: FileItem
+    @Binding var targeted: URL?
+
+    func body(content: Content) -> some View {
+        if item.isFolder {
+            content.onDrop(of: [.fileURL], delegate: FileDropDelegate(destination: item.url) { on in
+                if on { targeted = item.url } else if targeted == item.url { targeted = nil }
+            })
+        } else {
+            content
+        }
     }
 }
