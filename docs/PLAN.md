@@ -36,6 +36,7 @@ Tests/ArborCoreTests swift-testing
 - [x] File ops: rename, trash, new folder, duplicate, alias, compress, Open With, Open in Finder
 - [x] Drag & drop between panes and Finder (move/copy, conflicts), transfers panel
 - [x] Quick Look (space), keyboard navigation, type-to-select, auto-refresh (folder watching)
+- [x] Preview panes: images, PDF, audio/video, text/code, Quick Look fallback (⌥Space, per-pane auto-preview); see docs/previews.md
 - [x] Workspaces (save/restore, last session), Settings window
 - [x] Background index (SQLite FTS + FSEvents) and toolbar search with results panel
 - [x] arbor:// URL scheme, Services "Open in Arbor", default folder viewer option

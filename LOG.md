@@ -107,3 +107,15 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   (polls for access, Relaunch button). Without FDA the index skips Desktop,
   Documents, Downloads, Pictures, Movies, Music, Library and cloud storage.
   FDA probe now only reads TCC.db / Safari bookmarks (silent when denied).
+- **agent previews** — Preview panes (user request: render images, PDFs and
+  other files inside Arbor, system frameworks only). Graph: `PaneNode.kind`
+  (`.folder`/`.preview`, decoded with a folder default so old session.json and
+  workspaces load), `CanvasGraph.openPreview` (one unpinned preview per folder
+  pane that follows the selection, pinned ones stay, previews have no children),
+  `PaneViewState.autoPreview`. App: `PreviewState` + `PreviewPaneView` —
+  ImageIO→SwiftUI Image, PDFView, AVPlayerView, NSTextView (2 MB cap, RTF),
+  QLPreviewView for the rest. Measured: `.scaleEffect` scales hosted NSViews by
+  a layer transform (no relayout), so zoom stays cheap; live views are cached per
+  pane and swapped for snapshots at zoom < 0.6, during zoom (QL/video only) and
+  beyond 4 live previews. Header Preview toggle, "Preview in Pane", ⌥Space.
+  Design notes in docs/previews.md. 69 tests green.
