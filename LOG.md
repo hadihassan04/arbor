@@ -92,3 +92,10 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   the window's nextResponder. Fix: strong registry per window, re-insert into
   the chain on demand, and attach QLPreviewPanel dataSource/delegate directly
   on open. Verified: ↓ + space opens Quick Look (user confirmed).
+- **lead** — Full Disk Access (user: "access to all files once"): macOS has no
+  API to request it, so added a detector (probes FDA-only files), a dismissible
+  banner over the canvas with "Open Settings…" (deep-links to Privacy › Full
+  Disk Access), and a Settings › Privacy tab. `build-app.sh` now signs with a
+  stable Apple Development / Developer ID identity when one is installed
+  (override with ARBOR_SIGN_IDENTITY), so privacy grants survive rebuilds;
+  ad-hoc signatures changed every build and re-triggered prompts.

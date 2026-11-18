@@ -12,5 +12,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Arbor"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
-codesign --force --sign - --timestamp=none "$APP" >/dev/null
+# Sign with a stable identity when available so macOS privacy grants (Full Disk
+# Access, folder access) survive rebuilds; ad-hoc signatures change every build.
+# Override with ARBOR_SIGN_IDENTITY="Developer ID Application: …" or "-" for ad-hoc.
+IDENTITY="${ARBOR_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}')}"
+IDENTITY="${IDENTITY:--}"
+codesign --force --sign "$IDENTITY" --timestamp=none "$APP" >/dev/null
+[ "$IDENTITY" = "-" ] && echo "Signed ad-hoc" || echo "Signed with: $IDENTITY"
 echo "Built $APP"

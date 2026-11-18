@@ -8,6 +8,7 @@ struct SettingsView: View {
             AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }
             DefaultManagerSettings().tabItem { Label("Default File Manager", systemImage: "folder.badge.gearshape") }
             IndexSettings().tabItem { Label("Index", systemImage: "magnifyingglass") }
+            PrivacySettings().tabItem { Label("Privacy", systemImage: "lock.shield") }
         }
         .frame(width: 500, height: 340)
     }

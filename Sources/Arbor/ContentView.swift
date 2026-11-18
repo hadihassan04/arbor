@@ -19,6 +19,8 @@ struct ContentView: View {
                     .overlay(alignment: .top) {
                         if !model.searchText.isEmpty {
                             SearchResultsView(model: model).padding(.top, 12)
+                        } else {
+                            FullDiskAccessBanner().padding(.top, 12).padding(.horizontal, 16)
                         }
                     }
                 Divider()
