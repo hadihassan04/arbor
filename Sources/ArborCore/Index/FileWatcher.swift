@@ -1,0 +1,97 @@
+import CoreServices
+import Foundation
+
+/// FSEvents wrapper. Events are coalesced by the stream `latency`.
+///
+/// Note: FSEvents reports real paths (`/private/var/...`), so pass resolved paths for roots under symlinks.
+public final class FileWatcher: @unchecked Sendable {
+    private final class Box {
+        let deliver: @Sendable ([(path: String, flags: UInt32)]) -> Void
+        init(_ d: @escaping @Sendable ([(path: String, flags: UInt32)]) -> Void) { deliver = d }
+    }
+
+    private let paths: [String]
+    private let latency: TimeInterval
+    private let box: Box
+    private let queue = DispatchQueue(label: "arbor.filewatcher")
+    private let lock = NSLock()
+    private var stream: FSEventStreamRef?
+
+    private init(paths: [URL], latency: TimeInterval, deliverTo deliver: @escaping @Sendable ([(path: String, flags: UInt32)]) -> Void) {
+        self.paths = paths.map { $0.canonicalFileURL.path }
+        self.latency = latency
+        self.box = Box(deliver)
+    }
+
+    /// `handler` receives the set of directories whose contents changed (parents of changed items;
+    /// the directory itself when the system asks for a subtree rescan). Called on a background queue.
+    public convenience init(paths: [URL], latency: TimeInterval = 0.3, handler: @escaping @Sendable (Set<URL>) -> Void) {
+        self.init(paths: paths, latency: latency, deliverTo: { events in
+            var dirs = Set<URL>()
+            for e in events {
+                let url = URL(fileURLWithPath: e.path)
+                if e.flags & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 {
+                    dirs.insert(url)
+                } else {
+                    dirs.insert(url.deletingLastPathComponent())
+                }
+            }
+            if !dirs.isEmpty { handler(dirs) }
+        })
+    }
+
+    /// `itemHandler` receives the set of changed file/folder URLs themselves.
+    public convenience init(paths: [URL], latency: TimeInterval = 0.3, itemHandler: @escaping @Sendable (Set<URL>) -> Void) {
+        self.init(paths: paths, latency: latency, deliverTo: { events in
+            let urls = Set(events.map { URL(fileURLWithPath: $0.path) })
+            if !urls.isEmpty { itemHandler(urls) }
+        })
+    }
+
+    deinit { stop() }
+
+    /// Starts the stream. Returns false if it could not be created. Calling twice is a no-op.
+    @discardableResult
+    public func start() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if stream != nil { return true }
+        var ctx = FSEventStreamContext(
+            version: 0, info: Unmanaged.passRetained(box).toOpaque(), retain: nil,
+            release: { info in if let info { Unmanaged<Box>.fromOpaque(info).release() } },
+            copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, count, eventPaths, eventFlags, _ in
+            guard let info else { return }
+            let box = Unmanaged<Box>.fromOpaque(info).takeUnretainedValue()
+            let cfPaths = unsafeBitCast(eventPaths, to: CFArray.self)
+            guard let list = cfPaths as? [String] else { return }
+            var events: [(path: String, flags: UInt32)] = []
+            events.reserveCapacity(count)
+            for i in 0..<min(count, list.count) { events.append((list[i], eventFlags[i])) }
+            box.deliver(events)
+        }
+        let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer)
+        guard let s = FSEventStreamCreate(
+            nil, callback, &ctx, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, flags
+        ) else {
+            Unmanaged.passUnretained(box).release()
+            return false
+        }
+        FSEventStreamSetDispatchQueue(s, queue)
+        guard FSEventStreamStart(s) else {
+            FSEventStreamInvalidate(s)
+            FSEventStreamRelease(s)
+            return false
+        }
+        stream = s
+        return true
+    }
+
+    public func stop() {
+        lock.lock(); defer { lock.unlock() }
+        guard let s = stream else { return }
+        FSEventStreamStop(s)
+        FSEventStreamInvalidate(s)
+        FSEventStreamRelease(s)
+        stream = nil
+    }
+}
