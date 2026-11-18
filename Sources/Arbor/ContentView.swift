@@ -15,6 +15,7 @@ struct ContentView: View {
         } detail: {
             VStack(spacing: 0) {
                 CanvasView(model: model, viewSize: $canvasSize)
+                    .overlay(alignment: .bottomTrailing) { TransfersOverlay().padding(12) }
                     .overlay(alignment: .top) {
                         if !model.searchText.isEmpty {
                             SearchResultsView(model: model).padding(.top, 12)

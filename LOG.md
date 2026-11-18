@@ -27,6 +27,26 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   per-pane filter, selection (click/⌘/⇧), rename, trash, new folder, reveal,
   copy path, status bar with free space. 13 core tests pass.
   Known bug: symlinked folders render as small files.
+- **agent ui-interactions** — Pane interactions. Auto-refresh (`FolderWatch.swift`:
+  dispatch source on an `O_EVTONLY` fd, 150 ms debounce, fd closed with the pane).
+  Drag & drop (`DragDrop.swift`): rows drag the whole selection via an AppKit
+  `NSDraggingSession` (Finder gets every file); drop on a pane or a highlighted
+  folder row; same volume moves, other volumes copy, ⌥ copy, ⌘ move; conflicts ask
+  Keep Both / Replace (old item to Trash) / Skip / Stop + apply-to-all.
+  Transfers (`Transfers.swift`, `TransfersOverlay.swift`): `copyfile(3)` with
+  clone + recursive + byte-progress callback off the main thread, speed, cancel
+  (partial copy removed). Quick Look + keyboard (`QuickLook.swift`,
+  `KeyboardNav.swift`): a per-window `PaneWindowController` NSResponder sits
+  after the window in the responder chain (QL panel control, `selectAll:`) and
+  a local keyDown monitor drives the active pane, so space/arrows work right
+  after a row click without relying on SwiftUI focus; keys are left alone while
+  an `NSText`/table view (filter, rename, sidebar) is first responder.
+  Menus (`ItemActions.swift`): Open in Finder, Open With ▸, Duplicate, Make Alias,
+  Compress (ditto). Caveats: lead must place `TransfersOverlay()` over the canvas;
+  synthetic-keystroke testing was stopped because the user was using the machine,
+  so QL/drag were only checked by build + launch + one screenshot (arrow keys moved
+  the selection); APFS clones finish instantly, so byte progress only shows on
+  cross-volume/non-clone copies.
 - **agent index-search** — Added `Sources/ArborCore/Index/` (IndexStore actor over SQLite WAL + FTS5 trigram, Indexer crawler with progress/cancel/incremental stale removal, FSEvents FileWatcher, SearchQuery, IndexService facade). 6 new tests (19 total) pass. Caveats: roots are stored realpath-resolved; text terms under 3 chars use LIKE instead of FTS; package contents and hidden files skipped by default; not yet wired into the app.
 - **agent app-shell** — Workspaces (WorkspaceSnapshot/WorkspaceStore in ArborCore, CanvasModel.snapshot()/restore(), sidebar section, session autosave every 30s and on close/quit to Application Support/Arbor/session.json), Settings window (General/Appearance/Default File Manager/Index; Metrics now reads UserDefaults), system integration (arbor:// URL, folder document type, "Open in Arbor" Service, default-folder-handler buttons), toolbar search field bound to CanvasModel.searchText. Caveats: CanvasView still hardcodes lineWidth 2.5 (should use Metrics.lineWidth); "Open folders in Finder instead" only applies to external opens (PaneView double-click not wired); default-handler change and Services menu were not exercised on this machine; each window owns its model via ModelHolder.
 - **agent core-features** — FileItem now resolves symlinks (folder/package/size from target, keeps link url/name); added `FolderComparer`, `DuplicateFinder`, `BatchRenamer` (+ shared SHA-256 `FileHasher`) in ArborCore. 37 new tests in `FeatureTests.swift` (50 total, all green). Caveats: duplicate scan skips symlinks and treats packages as opaque; cancellation returns `[]`; no UI wiring yet.

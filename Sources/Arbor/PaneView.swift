@@ -6,8 +6,11 @@ import SwiftUI
 struct PaneView: View {
     let model: CanvasModel
     @Bindable var pane: PaneState
-    @ViewState private var renaming: URL?
     @ViewState private var renameText = ""
+    @FocusState private var renameFocused: Bool
+    /// Folder row currently under a drag, or the pane itself while a drag hovers its background.
+    @ViewState private var dropRow: URL?
+    @ViewState private var paneDropTargeted = false
 
     private var isActive: Bool { model.activePane == pane.id }
     private var accent: Color { model.color(of: pane.id) }
@@ -20,14 +23,19 @@ struct PaneView: View {
             Divider()
             rows
         }
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12)) // solid: a live blur re-renders on every zoom frame
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(accent.opacity(isActive ? 1 : 0.55), lineWidth: isActive ? 2.5 : 1.5)
+                .strokeBorder(accent.opacity(isActive || paneDropTargeted ? 1 : 0.55),
+                              lineWidth: paneDropTargeted ? 4 : isActive ? 2.5 : 1.5)
         )
         .shadow(color: .black.opacity(isActive ? 0.22 : 0.12), radius: 3, y: 1)
         .simultaneousGesture(TapGesture().onEnded { model.activePane = pane.id })
         .contextMenu { PaneMenu(model: model, pane: pane) }
+        .onDrop(of: [.fileURL], delegate: FileDropDelegate(destination: pane.url) { paneDropTargeted = $0 })
+        .background(PaneWindowBridge(model: model))
+        .onChange(of: pane.selection) { if isActive { QuickLook.reloadIfVisible() } }
+        .onChange(of: isActive) { _, active in if active { QuickLook.reloadIfVisible() } }
     }
 
     // MARK: Header
@@ -105,16 +113,22 @@ struct PaneView: View {
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
-                    ForEach(pane.visibleItems) { item in
-                        row(item)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 0) {
+                        ForEach(pane.visibleItems) { item in
+                            row(item).id(item.url)
+                        }
                     }
+                    .padding(.bottom, 4)
                 }
-                .padding(.bottom, 4)
-            }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
-                pane.scrollY = y
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
+                    pane.scrollY = y
+                }
+                // Keep the keyboard cursor row visible (minimal scroll).
+                .onChange(of: pane.cursor) { _, url in
+                    if let url { proxy.scrollTo(url) }
+                }
             }
         }
     }
@@ -126,11 +140,13 @@ struct PaneView: View {
             HStack(spacing: 6) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                     .resizable().frame(width: 16, height: 16)
-                if renaming == item.url {
+                if pane.renaming == item.url {
                     TextField("Name", text: $renameText)
                         .textFieldStyle(.plain)
+                        .focused($renameFocused)
+                        .onAppear { renameText = item.name; renameFocused = true }
                         .onSubmit { commitRename(item) }
-                        .onExitCommand { renaming = nil }
+                        .onExitCommand { pane.renaming = nil }
                 } else {
                     Text(item.name).lineLimit(1).truncationMode(.middle)
                 }
@@ -153,7 +169,11 @@ struct PaneView: View {
         .padding(.horizontal, 10)
         .frame(height: Metrics.rowHeight)
         .background {
-            if selected {
+            if dropRow == item.url {
+                RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2)
+                    .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
+                    .padding(.horizontal, 4)
+            } else if selected {
                 RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(isActive ? 0.85 : 0.35))
                     .padding(.horizontal, 4)
             } else if let branch {
@@ -164,19 +184,41 @@ struct PaneView: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { open(item) }
         .simultaneousGesture(TapGesture(count: 1).onEnded { click(item) })
+        .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in beginDrag(item) })
         .contextMenu { ItemMenu(model: model, pane: pane, item: item, startRename: { startRename(item) }) }
-        .draggable(item.url)
+        .modifier(FolderDropTarget(item: item, targeted: $dropRow))
+    }
+
+    /// Drags the whole selection if the row is part of it, otherwise just the row.
+    private func beginDrag(_ item: FileItem) {
+        guard !FileDragSource.shared.isDragging, pane.renaming == nil else { return }
+        if !pane.selection.contains(item.url) {
+            pane.click(item, command: false, shift: false)
+        }
+        model.activePane = pane.id
+        FileDragSource.shared.begin(pane.selectedItems.map(\.url))
     }
 
     private func click(_ item: FileItem) {
         let flags = NSEvent.modifierFlags
         model.activePane = pane.id
-        pane.click(item, command: flags.contains(.command), shift: flags.contains(.shift))
-        // Default: a folder click opens it as a NEW pane, keeping the other open branches.
-        // ⌥-click replaces this pane's other (unpinned) children, column-browser style.
-        // ⌘/⇧-click only change the selection.
-        if item.isFolder, !flags.contains(.shift), !flags.contains(.command) {
+        takeKeyFocus()
+        let command = flags.contains(.command), shift = flags.contains(.shift)
+        pane.click(item, command: command, shift: shift)
+        // Plain click opens a folder as a new pane next to its siblings;
+        // ⌥-click replaces the unpinned siblings. ⌘/⇧-click only select.
+        if item.isFolder, !command, !shift {
             model.openFolder(item, from: pane.id, pin: !flags.contains(.option))
+        }
+    }
+
+    /// Ends editing in any text field (e.g. the filter) or list (the sidebar) so that
+    /// arrow keys, space and type-to-select go to the panes after a row click.
+    private func takeKeyFocus() {
+        guard pane.renaming == nil, let window = NSApp.keyWindow else { return }
+        switch window.firstResponder {
+        case is NSText, is NSTableView, is NSCollectionView: window.makeFirstResponder(nil)
+        default: break
         }
     }
 
@@ -190,14 +232,20 @@ struct PaneView: View {
 
     private func startRename(_ item: FileItem) {
         renameText = item.name
-        renaming = item.url
+        pane.renaming = item.url
     }
 
     private func commitRename(_ item: FileItem) {
-        defer { renaming = nil }
+        defer { pane.renaming = nil }
         let newName = renameText.trimmingCharacters(in: .whitespaces)
         guard !newName.isEmpty, newName != item.name else { return }
-        FileOps.rename(item.url, to: newName) { pane.reload() }
+        let newURL = item.url.deletingLastPathComponent().appendingPathComponent(newName)
+        FileOps.rename(item.url, to: newName) {
+            pane.selection = [newURL]
+            pane.anchor = newURL
+            pane.cursor = newURL
+            pane.reload()
+        }
     }
 }
 
@@ -211,5 +259,21 @@ enum Formatters {
             return "Today " + d.formatted(date: .omitted, time: .shortened)
         }
         return d.formatted(date: .numeric, time: .shortened)
+    }
+}
+
+/// Makes folder rows accept drops into that folder (highlighting the row).
+private struct FolderDropTarget: ViewModifier {
+    let item: FileItem
+    @Binding var targeted: URL?
+
+    func body(content: Content) -> some View {
+        if item.isFolder {
+            content.onDrop(of: [.fileURL], delegate: FileDropDelegate(destination: item.url) { on in
+                if on { targeted = item.url } else if targeted == item.url { targeted = nil }
+            })
+        } else {
+            content
+        }
     }
 }

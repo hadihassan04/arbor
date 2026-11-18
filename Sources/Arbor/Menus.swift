@@ -22,10 +22,20 @@ struct ItemMenu: View {
         } else {
             Button("Open") { NSWorkspace.shared.open(item.url) }
         }
+        OpenWithMenu(targets: targets, item: item)
+        Button("Quick Look") { QuickLook.show(targets, in: pane, model: model) }
         Divider()
         Button("Rename") { startRename() }
+        Button("Duplicate") { FileOps.duplicate(targets) }
+        Button("Make Alias") { FileOps.makeAlias(targets) }
+        Button(targets.count == 1 ? "Compress “\(item.name)”" : "Compress \(targets.count) Items") {
+            FileOps.compress(targets)
+        }
         Button("Move to Trash") { FileOps.trash(targets) { pane.reload() } }
         Divider()
+        if item.isFolder {
+            Button("Open in Finder") { FileOps.openInFinder(item.url) }
+        }
         Button("Show in Finder") { FileOps.reveal(targets) }
         Button("Copy Path") { FileOps.copyPaths(targets) }
     }
@@ -41,6 +51,7 @@ struct PaneMenu: View {
         Button("Refresh") { pane.reload() }
         Divider()
         Button("Enclosing Folder") { model.goUp(pane.id) }
+        Button("Open in Finder") { FileOps.openInFinder(pane.url) }
         Button("Show in Finder") { FileOps.reveal([pane.url]) }
         Button("Copy Path") { FileOps.copyPaths([pane.url]) }
         if model.graph[pane.id]?.parent != nil {
@@ -57,6 +68,12 @@ struct ArborCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
+            Button("Open") {
+                if let m = model, let p = m.active { KeyboardActions.openSelection(in: p, model: m) }
+            }
+            .keyboardShortcut("o", modifiers: .command)
+            .disabled(model?.active?.selection.isEmpty ?? true)
+
             Button("New Folder") {
                 if let p = model?.active, FileOps.newFolder(in: p.url) != nil { p.reload() }
             }

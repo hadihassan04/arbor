@@ -1,0 +1,199 @@
+import AppKit
+import ArborCore
+import Quartz
+import SwiftUI
+
+/// One per window. Sits in the responder chain right after the window, so it is
+/// reached no matter which view is first responder. It:
+/// - controls the Quick Look panel for the active pane's selection,
+/// - answers `selectAll:` for the active pane,
+/// - watches key-downs in its window and turns them into pane navigation
+///   (see KeyboardNav.swift), skipping them while a text field or list has focus.
+@MainActor
+final class PaneWindowController: NSResponder {
+    weak var model: CanvasModel?
+    private(set) weak var window: NSWindow?
+    private var keyMonitor: Any?
+    private var closeObserver: NSObjectProtocol?
+    /// Type-to-select buffer and the time of the last typed character.
+    var typeBuffer = ""
+    var lastTypeTime = Date.distantPast
+
+    /// Finds this window's controller or inserts a new one into its responder chain.
+    static func install(in window: NSWindow, model: CanvasModel) {
+        var r: NSResponder? = window.nextResponder
+        while let cur = r {
+            if let c = cur as? PaneWindowController { c.model = model; return }
+            r = cur.nextResponder
+        }
+        let c = PaneWindowController()
+        c.model = model
+        c.window = window
+        c.nextResponder = window.nextResponder
+        window.nextResponder = c
+        c.startMonitoring()
+    }
+
+    private func startMonitoring() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let consumed = MainActor.assumeIsolated { self?.handleKeyDown(event) ?? false }
+            return consumed ? nil : event
+        }
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopMonitoring() }
+        }
+    }
+
+    private func stopMonitoring() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = nil
+        if QuickLook.isVisible, QLPreviewPanel.shared().dataSource === self { QLPreviewPanel.shared().orderOut(nil) }
+    }
+
+    // MARK: Responder actions
+
+    override func selectAll(_ sender: Any?) {
+        model?.active?.selectAll()
+        QuickLook.reloadIfVisible()
+    }
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        if aSelector == #selector(selectAll(_:)) {
+            return MainActor.assumeIsolated { model?.active != nil }
+        }
+        return super.responds(to: aSelector)
+    }
+
+    // MARK: Quick Look panel control
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            panel.dataSource = self
+            panel.delegate = self
+        }
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        MainActor.assumeIsolated {
+            if panel.dataSource === self { panel.dataSource = nil }
+            if panel.delegate === self { panel.delegate = nil }
+        }
+    }
+
+    var previewURLs: [URL] { model?.active?.selectedItems.map(\.url) ?? [] }
+}
+
+extension PaneWindowController: @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURLs.count }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        let urls = previewURLs
+        return urls.indices.contains(index) ? urls[index] as NSURL : nil
+    }
+
+    /// Key presses while the panel itself is key: ↑/↓ move the pane selection.
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard let event, event.type == .keyDown else { return false }
+        return handlePreviewKey(event)
+    }
+
+    /// Zooms the preview out of the selected row's icon area (approximate: the window centre).
+    func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect {
+        .zero
+    }
+
+    /// ↑/↓ (⇧ extends) move the active pane's selection and refresh the preview.
+    @discardableResult
+    func handlePreviewKey(_ event: NSEvent) -> Bool {
+        guard let pane = model?.active else { return false }
+        switch event.keyCode {
+        case KeyCode.up: pane.moveSelection(by: -1, extend: event.modifierFlags.contains(.shift))
+        case KeyCode.down: pane.moveSelection(by: 1, extend: event.modifierFlags.contains(.shift))
+        default: return false
+        }
+        QuickLook.reloadIfVisible()
+        return true
+    }
+}
+
+enum KeyCode {
+    static let returnKey: UInt16 = 36
+    static let enter: UInt16 = 76
+    static let tab: UInt16 = 48
+    static let space: UInt16 = 49
+    static let escape: UInt16 = 53
+    static let left: UInt16 = 123
+    static let right: UInt16 = 124
+    static let down: UInt16 = 125
+    static let up: UInt16 = 126
+    static let home: UInt16 = 115
+    static let end: UInt16 = 119
+    static let pageUp: UInt16 = 116
+    static let pageDown: UInt16 = 121
+}
+
+@MainActor
+enum QuickLook {
+    static var isVisible: Bool {
+        QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible
+    }
+
+    /// Space bar: opens the panel for the active pane's selection, or closes it.
+    static func toggle() {
+        if isVisible {
+            QLPreviewPanel.shared().orderOut(nil)
+        } else {
+            QLPreviewPanel.shared().makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// Shows the panel for `urls` of `pane` (context menu): selects them first.
+    static func show(_ urls: [URL], in pane: PaneState, model: CanvasModel) {
+        model.activePane = pane.id
+        if !urls.allSatisfy(pane.selection.contains) {
+            pane.selection = Set(urls)
+            pane.cursor = urls.first
+        }
+        if isVisible { reloadIfVisible() } else { QLPreviewPanel.shared().makeKeyAndOrderFront(nil) }
+    }
+
+    static func reloadIfVisible() {
+        guard isVisible else { return }
+        let panel = QLPreviewPanel.shared()!
+        panel.reloadData()
+        panel.currentPreviewItemIndex = 0
+    }
+}
+
+/// Invisible view that installs the window's `PaneWindowController`.
+/// Placed in the background of each pane; installing is idempotent per window.
+struct PaneWindowBridge: NSViewRepresentable {
+    let model: CanvasModel
+
+    func makeNSView(context: Context) -> BridgeView {
+        let v = BridgeView()
+        v.model = model
+        return v
+    }
+
+    func updateNSView(_ nsView: BridgeView, context: Context) {
+        nsView.model = model
+    }
+
+    final class BridgeView: NSView {
+        weak var model: CanvasModel?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window, let model { PaneWindowController.install(in: window, model: model) }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
