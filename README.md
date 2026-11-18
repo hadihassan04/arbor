@@ -26,6 +26,6 @@ Only the Command Line Tools are required. Notes on that setup:
 - Drag or scroll the empty canvas to pan; pinch or ⌘-scroll to zoom; ⌘9 fits all panes.
 - Sidebar click replaces the canvas; ⌘-click adds another root.
 - Per-pane filter: `report .pdf >10mb <500kb /folder`.
-- Space: Quick Look. ⌥Space, a pane's Preview button, or "Preview in Pane": show the selected file as a preview pane on the canvas.
+- Space: Quick Look popup. Clicking a file (or arrowing onto one) shows it as a preview pane on the canvas.
 
 See `docs/PLAN.md` for the roadmap and `LOG.md` for the development log.

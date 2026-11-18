@@ -59,6 +59,7 @@ struct PreviewPaneView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: Metrics.headerHeight)
+        .paneDragHandle(model: model, id: preview.id)
     }
 
     // MARK: Content

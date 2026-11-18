@@ -119,3 +119,12 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   pane and swapped for snapshots at zoom < 0.6, during zoom (QL/video only) and
   beyond 4 live previews. Header Preview toggle, "Preview in Pane", ⌥Space.
   Design notes in docs/previews.md. 69 tests green.
+- **lead** — Previews (user feedback): clicking a file (or arrowing onto one)
+  now opens/updates its preview pane, like folders open folder panes. Space
+  stays Quick Look; removed ⌥Space and the per-pane auto-preview toggle.
+- **lead** — Panes are draggable (user request): drag a pane's header to move
+  it with its subtree; ⌥-drag moves only that pane. Stored as offsets from the
+  automatic layout (`manualOffsets`, saved in workspaces, optional so old files
+  decode), so new children still appear next to a moved parent. Toolbar/Canvas
+  menu "Arrange Automatically" (⌥⌘L) resets. Layout animation is off while
+  dragging; the active pane draws on top. 70 tests green.

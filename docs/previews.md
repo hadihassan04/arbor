@@ -75,9 +75,9 @@ hit-testing/convert are transformed correctly. Consequences:
 - Header **Preview** toggle (`sidebar.right`) per folder pane: selecting a single
   file (click, ↑/↓, type-select) opens/updates the linked preview. While an unpinned
   preview is open it follows the selection even with the toggle off.
-- Context menu on a file: **Preview in Pane**. Keyboard: **⌥Space** opens/closes the
+- Context menu on a file: **Preview in Pane**. Clicking a file (or selecting it with ↑/↓) opens/updates the
   preview for the selection (Space stays the Quick Look panel). With a preview pane
-  active: Esc / ⌥Space close it, ← returns to its folder, Space opens Quick Look.
+  active: Esc closes it, ← returns to its folder, Space opens Quick Look.
 - Double-click still opens the file in its default app.
 - Scroll over a preview scrolls its content (the canvas `EventMonitor` only pans
   over empty canvas; preview frames are part of `model.frames`). Drags inside the

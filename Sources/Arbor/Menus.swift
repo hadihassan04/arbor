@@ -98,22 +98,17 @@ struct ArborCommands: Commands {
             Button("Actual Size") { model?.resetZoom() }.keyboardShortcut("0", modifiers: .command)
             Button("Fit to Window") { if let size { model?.fitToWindow(size) } }
                 .keyboardShortcut("9", modifiers: .command)
+            Button("Arrange Automatically") { withAnimation(.smooth) { model?.arrangeAutomatically() } }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+                .disabled(model?.isManuallyArranged != true)
             Divider()
             Button("Filter Active Pane") { model?.active?.isFilterVisible.toggle() }
                 .keyboardShortcut("f", modifiers: [.command, .option])
-            // ⌥Space is handled by the pane key monitor (a menu shortcut would also fire in text fields).
-            Button("Toggle Preview Pane (⌥Space)") {
+            Button("Toggle Preview Pane") {
                 if let m = model, let p = m.active { m.togglePreview(for: p) }
                 else if let m = model, let id = m.activePane, m.previews[id] != nil { m.close(id) }
             }
             .disabled(model?.activePane == nil)
-            Button(model?.active?.autoPreview == true ? "Stop Auto-Preview in Active Pane" : "Auto-Preview in Active Pane") {
-                if let m = model, let p = m.active {
-                    p.autoPreview.toggle()
-                    if p.autoPreview { m.selectionChanged(in: p) }
-                }
-            }
-            .disabled(model?.active == nil)
             Button("Refresh") { model?.active?.reload() }.keyboardShortcut("r", modifiers: .command)
             Button("Enclosing Folder") { if let id = model?.activePane { model?.goUp(id) } }
                 .keyboardShortcut(.upArrow, modifiers: .command)

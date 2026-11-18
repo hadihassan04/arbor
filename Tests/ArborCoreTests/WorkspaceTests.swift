@@ -38,3 +38,20 @@ import Testing
         #expect(store.load() == [snap])
     }
 }
+
+@Suite struct ManualOffsetTests {
+    @Test func offsetsRoundTripAndOldJSONDecodes() throws {
+        var g = CanvasGraph()
+        let r = g.addRoot(URL(fileURLWithPath: "/r"))
+        let snap = WorkspaceSnapshot(name: "x", graph: g, manualOffsets: [PaneOffset(id: r, dx: 12, dy: -4)])
+        let data = try JSONEncoder().encode(snap)
+        let back = try JSONDecoder().decode(WorkspaceSnapshot.self, from: data)
+        #expect(back.manualOffsets == [PaneOffset(id: r, dx: 12, dy: -4)])
+
+        // Older files have no manualOffsets key.
+        var obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        obj["manualOffsets"] = nil
+        let old = try JSONSerialization.data(withJSONObject: obj)
+        #expect(try JSONDecoder().decode(WorkspaceSnapshot.self, from: old).manualOffsets == nil)
+    }
+}

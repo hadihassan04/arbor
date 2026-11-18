@@ -46,6 +46,12 @@ struct ContentView: View {
             }
             .help("Fit all panes into the window")
 
+            Button { withAnimation(.smooth) { model.arrangeAutomatically() } } label: {
+                Label("Arrange Automatically", systemImage: "rectangle.3.group")
+            }
+            .disabled(!model.isManuallyArranged)
+            .help("Put panes you moved back into the automatic layout (⌥⌘L)")
+
             ControlGroup {
                 Button { model.zoomOut() } label: { Label("Zoom Out", systemImage: "minus") }
                 Button { model.resetZoom() } label: {

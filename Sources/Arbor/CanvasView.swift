@@ -95,12 +95,14 @@ struct PaneLayer: View, Equatable {
                         PaneView(model: model, pane: pane)
                             .frame(width: f.width, height: f.height)
                             .offset(x: f.minX, y: f.minY)
-                            .animation(.smooth(duration: 0.25), value: f)
+                            .animation(model.draggingPane == nil ? .smooth(duration: 0.25) : nil, value: f)
+                            .zIndex(id == model.activePane ? 1 : 0)
                     } else if let preview = model.previews[id] {
                         PreviewPaneView(model: model, preview: preview)
                             .frame(width: f.width, height: f.height)
                             .offset(x: f.minX, y: f.minY)
-                            .animation(.smooth(duration: 0.25), value: f)
+                            .animation(model.draggingPane == nil ? .smooth(duration: 0.25) : nil, value: f)
+                            .zIndex(id == model.activePane ? 1 : 0)
                     }
                 }
             }

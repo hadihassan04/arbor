@@ -64,23 +64,14 @@ struct PaneView: View {
             }
             .buttonStyle(.borderless)
             .help("Filter this folder")
-            Button { toggleAutoPreview() } label: {
-                Image(systemName: "sidebar.right")
-                    .foregroundStyle(pane.autoPreview ? accent : Color.secondary)
-            }
-            .buttonStyle(.borderless)
-            .help(pane.autoPreview ? "Stop previewing the selected file" : "Preview the selected file in a pane (⌥Space)")
             Text("\(pane.visibleItems.count)")
                 .font(.callout).monospacedDigit().foregroundStyle(.secondary)
         }
         .padding(.horizontal, 10)
         .frame(height: Metrics.headerHeight)
+        .paneDragHandle(model: model, id: pane.id)
     }
 
-    private func toggleAutoPreview() {
-        pane.autoPreview.toggle()
-        if pane.autoPreview { model.selectionChanged(in: pane) }
-    }
 
     private var filterField: some View {
         TextField("Filter: name  .pdf  >10mb  <500kb  /folder", text: $pane.filterText)

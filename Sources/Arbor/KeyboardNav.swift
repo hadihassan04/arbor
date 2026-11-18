@@ -34,8 +34,6 @@ extension PaneWindowController {
         switch event.keyCode {
         case KeyCode.space where mods.isEmpty:
             QuickLook.toggle()
-        case KeyCode.space where mods == [.option]:
-            model.togglePreview(for: pane)              // ⌥Space: preview pane
         case KeyCode.down where command && !shift:
             openSelection(in: pane, model: model)          // ⌘↓ opens
         case KeyCode.up where plain, KeyCode.down where plain:
@@ -80,7 +78,7 @@ extension PaneWindowController {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let parent = model.graph[preview.id]?.parent
         switch event.keyCode {
-        case KeyCode.space where mods == [.option], KeyCode.escape where mods.isEmpty:
+        case KeyCode.escape where mods.isEmpty:
             if event.keyCode == KeyCode.escape, QuickLook.isVisible { QuickLook.toggle(); return true }
             model.close(preview.id)
             if let parent { model.activePane = parent }

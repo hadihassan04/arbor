@@ -97,7 +97,11 @@ final class CanvasModel {
         }
         return WorkspaceSnapshot(id: id, name: name, graph: graph, panes: entries,
                                  zoom: Double(zoom), offsetX: Double(offset.width), offsetY: Double(offset.height),
-                                 showHidden: showHidden, activePane: activePane)
+                                 showHidden: showHidden, activePane: activePane,
+                                 manualOffsets: manualOffsets.compactMap { id, o in
+                                     graph[id] == nil || o == .zero ? nil
+                                         : PaneOffset(id: id, dx: Double(o.width), dy: Double(o.height))
+                                 })
     }
 
     /// Replaces the canvas with `snap`, recreating a PaneState for every node.
@@ -130,6 +134,9 @@ final class CanvasModel {
         offset = CGSize(width: snap.offsetX, height: snap.offsetY)
         activePane = snap.activePane.flatMap { graph[$0] != nil ? $0 : nil } ?? graph.roots.first
         workspaceName = snap.name
+        manualOffsets = Dictionary(
+            (snap.manualOffsets ?? []).filter { graph[$0.id] != nil }.map { ($0.id, CGSize(width: $0.dx, height: $0.dy)) },
+            uniquingKeysWith: { a, _ in a })
         if graph.count == 0 { openRoot(FileManager.default.homeDirectoryForCurrentUser, replacing: true) }
     }
 
@@ -149,6 +156,7 @@ final class CanvasModel {
             graph.removeAll()
             panes = [:]
             removeAllPreviews()
+            manualOffsets = [:]
             offset = CGSize(width: 40, height: 40)
         }
         let id = graph.addRoot(url)
@@ -225,8 +233,8 @@ final class CanvasModel {
         return id
     }
 
-    /// Option-Space: opens the preview for the selection, or closes the pane's unpinned
-    /// preview when it already shows the selection (or nothing previewable is selected).
+    /// Menu "Toggle Preview Pane": opens the preview for the selection, or closes the pane's
+    /// unpinned preview when it already shows the selection (or nothing previewable is selected).
     func togglePreview(for pane: PaneState) {
         let files = pane.selectedItems.filter { !$0.isFolder }
         let file = files.first { $0.url == pane.cursor } ?? files.first
@@ -243,9 +251,9 @@ final class CanvasModel {
     func selectionChanged(in pane: PaneState) {
         guard pane.selection.count == 1, let url = pane.selection.first,
               let item = pane.visibleItems.first(where: { $0.url == url }), !item.isFolder else { return }
-        if pane.autoPreview || graph.previewChild(of: pane.id) != nil {
-            openPreview(item.url, from: pane.id)
-        }
+        // Selecting a single file opens (or updates) its preview pane, the same way
+        // clicking a folder opens a folder pane.
+        openPreview(item.url, from: pane.id)
     }
 
     func activatePreview(_ id: PaneID) {
@@ -311,7 +319,56 @@ final class CanvasModel {
     }
 
     /// Pane frames in canvas coordinates (before zoom/offset).
+    // MARK: Manual arrangement
+
+    /// Per-pane offset from the automatic layout. A pane's frame is shifted by its own
+    /// offset plus all its ancestors', so dragging a pane carries its subtree along and
+    /// newly opened children appear next to their moved parent.
+    var manualOffsets: [PaneID: CGSize] = [:]
+    /// The pane being dragged by its header (layout animation is off while dragging).
+    var draggingPane: PaneID?
+
+    var isManuallyArranged: Bool { manualOffsets.values.contains { $0 != .zero } }
+
+    func cumulativeOffset(_ id: PaneID) -> CGSize {
+        var dx: CGFloat = 0, dy: CGFloat = 0
+        var cur: PaneID? = id
+        while let c = cur {
+            if let o = manualOffsets[c] { dx += o.width; dy += o.height }
+            cur = graph[c]?.parent
+        }
+        return CGSize(width: dx, height: dy)
+    }
+
+    /// Moves a pane (and its subtree) by `delta` canvas points.
+    /// `alone`: keep the children where they are (⌥-drag).
+    func movePane(_ id: PaneID, by delta: CGSize, alone: Bool) {
+        guard graph[id] != nil, delta != .zero else { return }
+        manualOffsets[id, default: .zero].width += delta.width
+        manualOffsets[id, default: .zero].height += delta.height
+        if alone {
+            for c in graph.children(of: id) {
+                manualOffsets[c, default: .zero].width -= delta.width
+                manualOffsets[c, default: .zero].height -= delta.height
+            }
+        }
+    }
+
+    func arrangeAutomatically() {
+        manualOffsets = [:]
+    }
+
     var frames: [PaneID: CGRect] {
+        var f = automaticFrames
+        guard !manualOffsets.isEmpty else { return f }
+        for (id, rect) in f {
+            let o = cumulativeOffset(id)
+            if o != .zero { f[id] = rect.offsetBy(dx: o.width, dy: o.height) }
+        }
+        return f
+    }
+
+    private var automaticFrames: [PaneID: CGRect] {
         layoutEngine.layout(graph, size: paneSize) { [panes] parent, children in
             // Order children by their row position in the parent so branch lines don't cross.
             guard let p = panes[parent] else { return children }
