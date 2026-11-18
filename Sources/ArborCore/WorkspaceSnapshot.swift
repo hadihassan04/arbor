@@ -1,0 +1,89 @@
+import Foundation
+
+/// Per-pane view state that is worth persisting.
+public struct PaneViewState: Codable, Equatable, Sendable {
+    public var sort: FileSortOrder
+    public var filterText: String
+    public var isFilterVisible: Bool
+
+    public init(sort: FileSortOrder = FileSortOrder(), filterText: String = "", isFilterVisible: Bool = false) {
+        self.sort = sort
+        self.filterText = filterText
+        self.isFilterVisible = isFilterVisible
+    }
+}
+
+/// A saved canvas: the folder graph plus per-pane view state, zoom and scroll offset.
+public struct WorkspaceSnapshot: Codable, Equatable, Identifiable, Sendable {
+    public struct PaneEntry: Codable, Equatable, Sendable {
+        public var id: PaneID
+        public var state: PaneViewState
+        public init(id: PaneID, state: PaneViewState) { self.id = id; self.state = state }
+    }
+
+    public var id: UUID
+    public var name: String
+    public var date: Date
+    public var graph: CanvasGraph
+    public var panes: [PaneEntry]
+    public var zoom: Double
+    public var offsetX: Double
+    public var offsetY: Double
+    public var showHidden: Bool
+    public var activePane: PaneID?
+
+    public init(id: UUID = UUID(), name: String, date: Date = Date(), graph: CanvasGraph,
+                panes: [PaneEntry] = [], zoom: Double = 1, offsetX: Double = 40, offsetY: Double = 40,
+                showHidden: Bool = false, activePane: PaneID? = nil) {
+        self.id = id
+        self.name = name
+        self.date = date
+        self.graph = graph
+        self.panes = panes
+        self.zoom = zoom
+        self.offsetX = offsetX
+        self.offsetY = offsetY
+        self.showHidden = showHidden
+        self.activePane = activePane
+    }
+
+    public func state(for pane: PaneID) -> PaneViewState {
+        panes.first { $0.id == pane }?.state ?? PaneViewState()
+    }
+}
+
+/// On-disk list of saved workspaces (atomic JSON writes).
+public struct WorkspaceStore: Sendable {
+    public let url: URL
+
+    public init(url: URL) { self.url = url }
+
+    public static var defaultDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Arbor", isDirectory: true)
+    }
+
+    public static var standard: WorkspaceStore {
+        WorkspaceStore(url: defaultDirectory.appendingPathComponent("workspaces.json"))
+    }
+
+    /// The auto-saved last session lives next to the workspaces file.
+    public static var lastSession: WorkspaceStore {
+        WorkspaceStore(url: defaultDirectory.appendingPathComponent("session.json"))
+    }
+
+    public func load() -> [WorkspaceSnapshot] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        return (try? dec.decode([WorkspaceSnapshot].self, from: data)) ?? []
+    }
+
+    public func save(_ items: [WorkspaceSnapshot]) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try enc.encode(items).write(to: url, options: .atomic)
+    }
+}
