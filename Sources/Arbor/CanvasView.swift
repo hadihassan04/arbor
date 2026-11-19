@@ -53,7 +53,7 @@ struct CanvasView: View {
                 DispatchQueue.main.async { withAnimation(.smooth) { model.reveal(id, in: geo.size) } }
             }
         }
-        .background(Color(nsColor: .underPageBackgroundColor))
+        .background(Color(nsColor: .arborCanvas))
     }
 
     private var panGesture: some Gesture {
@@ -149,6 +149,16 @@ struct CanvasBackground: View {
             p.addCurve(to: b, control1: CGPoint(x: a.x + dx, y: a.y), control2: CGPoint(x: b.x - dx, y: b.y))
             ctx.stroke(p, with: .color(c.color), style: StrokeStyle(lineWidth: width, lineCap: .round))
         }
+    }
+}
+
+extension NSColor {
+    /// Canvas ground: near-white with a slight cool tint in light mode (brand
+    /// "Canvas" #F7F8FA), the system under-page colour in dark mode.
+    static let arborCanvas = NSColor(name: "ArborCanvas") { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? .underPageBackgroundColor
+            : NSColor(srgbRed: 0xF7 / 255, green: 0xF8 / 255, blue: 0xFA / 255, alpha: 1)
     }
 }
 
