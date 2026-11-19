@@ -15,6 +15,7 @@ Builds with Command Line Tools only (no Xcode): `make app`, `make test`, `make r
 Sources/ArborCore        pure, testable logic (no SwiftUI)
   FileItem, DirectoryLoader, SortOrder, FilterQuery
   CanvasGraph            panes as a tree: folder + preview nodes, pinned branches
+  IconGrid               pane view modes, icon grid geometry + arrow-key steps
   TreeLayout, BranchPalette
   WorkspaceSnapshot      Codable workspaces/session (graph, pane state, manual offsets)
   FolderComparer, DuplicateFinder, BatchRenamer   (engines; UI pending)
@@ -23,12 +24,13 @@ Sources/ArborCore        pure, testable logic (no SwiftUI)
 Sources/Arbor            the app (SwiftUI + AppKit)
   ArborApp, ContentView, SidebarView, StatusBar, Menus, SettingsView, AppSettings
   CanvasModel, CanvasView (screen-space background, equatable pane layer), PaneDrag
-  PaneState, PaneView, KeyboardNav, QuickLook, DragDrop, Transfers*, FolderWatch,
+  PaneState, PaneView, PaneIconsView (icon grid), Thumbnails (Quick Look cache),
+  KeyboardNav, QuickLook, DragDrop, Transfers*, FolderWatch,
   FileOps, ItemActions
   PreviewState, PreviewPaneView (native previews, see docs/previews.md)
   Search (index + results panel), Workspaces, SystemIntegration (URL scheme,
   Services, session), FullDiskAccess (AccessGate + welcome sheet), ViewState
-Tests/ArborCoreTests     swift-testing (70 tests)
+Tests/ArborCoreTests     swift-testing (83 tests)
 ```
 
 ## Status (2026-11-19)
@@ -45,6 +47,8 @@ Tests/ArborCoreTests     swift-testing (70 tests)
 - [x] arbor:// URL scheme, Services "Open in Arbor", default folder viewer option
 - [x] Core engines (logic only): folder compare, duplicate finder, batch rename
 - [x] Draggable panes (with subtree; ⌥ alone), Arrange Automatically, saved offsets
+- [x] Pane views: list or icon grid per pane, Quick Look thumbnails (async, cached,
+      cancelled off-screen), adjustable size, saved in workspaces
 - [x] Full Disk Access: first-launch gate + welcome sheet, Settings › Privacy;
       stable code signing so grants survive rebuilds
 

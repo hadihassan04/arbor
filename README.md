@@ -33,6 +33,17 @@ Only the Command Line Tools are required. Notes on that setup:
 - Drag or scroll the empty canvas to pan; pinch or ⌘-scroll to zoom; ⌘9 fits all panes.
 - Sidebar click replaces the canvas; ⌘-click adds another root.
 
+**Views**
+- Each pane shows its folder as a **list** or as **icons** (a grid of Quick Look
+  thumbnails for images, PDFs, videos and documents). Switch with the header button,
+  the pane's right-click menu, or ⌘1 / ⌘2 for the active pane.
+- Icon size: the slider (or the small/large buttons) in the bar under the header, or
+  Icon Size in the right-click menu (Small, Medium, Large, Extra Large). The grid
+  reflows to the pane width. In list mode, right-click › Large Icons shows small thumbnails.
+- In icon mode the arrows move around the grid; → past the end of a row opens the
+  selected folder, ← from the first column returns to the parent pane.
+- View mode and icon size are saved per pane in workspaces and the last session.
+
 **Files**
 - ⌘/⇧-click select; ↑/↓, ←/→ move between rows and panes; type to jump to a name.
 - Space: Quick Look. Return: rename. ⌘O / ⌘↓: open. ⌘⌫: move to Trash.

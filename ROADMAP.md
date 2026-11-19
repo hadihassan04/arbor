@@ -19,6 +19,7 @@ The logic exists and is tested in `ArborCore`; only the UI is missing.
 Built but not yet exercised by hand:
 - [ ] Drag & drop between panes and Finder (move/copy, conflicts, cancel)
 - [ ] Pane dragging (subtree, ⌥ alone), Arrange Automatically, saved positions
+- [ ] Icon view: thumbnails, size slider, grid arrow keys, rename, drag & drop, branch lines
 - [ ] Preview panes under zoom (PDF, video, Office doc, text); text preview crash fix
 - [ ] Services menu "Open in Arbor", `arbor://open?path=…`, folders dropped on the Dock icon
 - [ ] Default folder viewer button + Restore Finder
@@ -29,8 +30,9 @@ Built but not yet exercised by hand:
 - [ ] **Finder tags**: list tags, show tagged files, tag/untag from context menu
 
 ### 4. Pane views
-- [ ] Grid (icons/thumbnails), gallery (large images, filmstrip), tree (expandable outline)
-- [ ] Per-pane choice saved in workspaces
+- [x] Grid (icons with Quick Look thumbnails, adjustable size), large-icon list rows
+- [ ] Gallery (large images, filmstrip), tree (expandable outline)
+- [x] Per-pane choice saved in workspaces
 
 ### 5. Release
 - [x] App icon (original artwork): `Resources/AppIcon.icns`
@@ -64,6 +66,9 @@ Built but not yet exercised by hand:
 - [ ] Folder watching: a very busy folder reloads its pane about every 150 ms
 - [ ] Index: no resume after a crash mid-crawl; no handling of unmount/remount
 - [ ] Settings: changing pane width/row density may lag in views that don't read the layout
+- [ ] Icon view: thumbnails are generated for screen scale only, so they look soft above 100 % zoom
+- [ ] Icon view: with always-visible (legacy) scroll bars, branch lines can be a few points off
+      a folder's cell because the grid is a little narrower than the pane
 
 ## Later
 - [ ] Folder sync and versioned, encrypted backups
