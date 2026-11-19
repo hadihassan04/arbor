@@ -21,6 +21,9 @@ enum Metrics {
     /// Images fit their aspect ratio inside this content box (below the header).
     static let previewImageBox = CGSize(width: 720, height: 720)
     static let previewMinContent = CGSize(width: 360, height: 200)
+    /// Limits for panes resized by hand.
+    static let minPaneSize = CGSize(width: 300, height: 160)
+    static let maxPaneSize = CGSize(width: 1800, height: 1600)
 }
 
 @MainActor @Observable
@@ -101,6 +104,10 @@ final class CanvasModel {
                                  manualOffsets: manualOffsets.compactMap { id, o in
                                      graph[id] == nil || o == .zero ? nil
                                          : PaneOffset(id: id, dx: Double(o.width), dy: Double(o.height))
+                                 },
+                                 customSizes: customSizes.compactMap { id, sz in
+                                     graph[id] == nil ? nil
+                                         : PaneSize(id: id, width: Double(sz.width), height: Double(sz.height))
                                  })
     }
 
@@ -137,6 +144,9 @@ final class CanvasModel {
         manualOffsets = Dictionary(
             (snap.manualOffsets ?? []).filter { graph[$0.id] != nil }.map { ($0.id, CGSize(width: $0.dx, height: $0.dy)) },
             uniquingKeysWith: { a, _ in a })
+        customSizes = Dictionary(
+            (snap.customSizes ?? []).filter { graph[$0.id] != nil }.map { ($0.id, CGSize(width: $0.width, height: $0.height)) },
+            uniquingKeysWith: { a, _ in a })
         if graph.count == 0 { openRoot(FileManager.default.homeDirectoryForCurrentUser, replacing: true) }
     }
 
@@ -157,6 +167,7 @@ final class CanvasModel {
             panes = [:]
             removeAllPreviews()
             manualOffsets = [:]
+            customSizes = [:]
             offset = CGSize(width: 40, height: 40)
         }
         let id = graph.addRoot(url)
@@ -301,6 +312,12 @@ final class CanvasModel {
 
     func paneSize(_ id: PaneID) -> CGSize {
         _ = settingsRevision
+        if let custom = customSizes[id] { return custom }
+        return defaultPaneSize(id)
+    }
+
+    /// Size before any manual resize: folder panes fit their rows, previews fit their content.
+    func defaultPaneSize(_ id: PaneID) -> CGSize {
         if let preview = previews[id] { return previewSize(preview) }
         let count = panes[id]?.visibleItems.count ?? 0
         let rows = min(max(count, Metrics.minRows), Metrics.maxRows)
@@ -353,6 +370,23 @@ final class CanvasModel {
             }
         }
     }
+
+    // MARK: Manual sizes
+
+    /// Panes resized by hand (canvas points). Kept by Arrange Automatically: size is
+    /// the user's choice, position is the layout's.
+    var customSizes: [PaneID: CGSize] = [:]
+
+    func resizePane(_ id: PaneID, to size: CGSize) {
+        guard graph[id] != nil else { return }
+        let lo = Metrics.minPaneSize, hi = Metrics.maxPaneSize
+        customSizes[id] = CGSize(width: min(max(size.width, lo.width), hi.width).rounded(),
+                                 height: min(max(size.height, lo.height), hi.height).rounded())
+    }
+
+    func resetSize(_ id: PaneID) { customSizes[id] = nil }
+
+    func isResized(_ id: PaneID) -> Bool { customSizes[id] != nil }
 
     func arrangeAutomatically() {
         manualOffsets = [:]

@@ -55,6 +55,10 @@ struct PaneMenu: View {
         Button("Open in Finder") { FileOps.openInFinder(pane.url) }
         Button("Show in Finder") { FileOps.reveal([pane.url]) }
         Button("Copy Path") { FileOps.copyPaths([pane.url]) }
+        if model.isResized(pane.id) {
+            Divider()
+            Button("Reset Size") { model.resetSize(pane.id) }
+        }
         if model.graph[pane.id]?.parent != nil {
             Divider()
             Button("Close Pane") { model.close(pane.id) }

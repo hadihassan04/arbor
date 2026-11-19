@@ -35,6 +35,14 @@ public struct PaneOffset: Codable, Equatable, Sendable {
     public init(id: PaneID, dx: Double, dy: Double) { self.id = id; self.dx = dx; self.dy = dy }
 }
 
+/// A pane the user resized by hand (canvas points).
+public struct PaneSize: Codable, Equatable, Sendable {
+    public var id: PaneID
+    public var width: Double
+    public var height: Double
+    public init(id: PaneID, width: Double, height: Double) { self.id = id; self.width = width; self.height = height }
+}
+
 public struct WorkspaceSnapshot: Codable, Equatable, Identifiable, Sendable {
     public struct PaneEntry: Codable, Equatable, Sendable {
         public var id: PaneID
@@ -55,10 +63,13 @@ public struct WorkspaceSnapshot: Codable, Equatable, Identifiable, Sendable {
     /// Panes the user moved by hand: offset from the automatic layout, applied to the
     /// pane and its subtree. Optional so older saved workspaces still decode.
     public var manualOffsets: [PaneOffset]?
+    /// Panes resized by hand. Optional so older saved workspaces still decode.
+    public var customSizes: [PaneSize]?
 
     public init(id: UUID = UUID(), name: String, date: Date = Date(), graph: CanvasGraph,
                 panes: [PaneEntry] = [], zoom: Double = 1, offsetX: Double = 40, offsetY: Double = 40,
-                showHidden: Bool = false, activePane: PaneID? = nil, manualOffsets: [PaneOffset]? = nil) {
+                showHidden: Bool = false, activePane: PaneID? = nil, manualOffsets: [PaneOffset]? = nil,
+                customSizes: [PaneSize]? = nil) {
         self.id = id
         self.name = name
         self.date = date
@@ -70,6 +81,7 @@ public struct WorkspaceSnapshot: Codable, Equatable, Identifiable, Sendable {
         self.showHidden = showHidden
         self.activePane = activePane
         self.manualOffsets = manualOffsets
+        self.customSizes = customSizes
     }
 
     public func state(for pane: PaneID) -> PaneViewState {

@@ -169,6 +169,7 @@ struct PreviewMenu: View {
         Divider()
         Button(pinned ? "Unpin Preview" : "Pin Preview") { model.setPinned(preview.id, !pinned) }
         Button("Reload Preview") { preview.reload() }
+        if model.isResized(preview.id) { Button("Reset Size") { model.resetSize(preview.id) } }
         Button("Close Preview") { model.close(preview.id) }
     }
 }

@@ -55,3 +55,20 @@ import Testing
         #expect(try JSONDecoder().decode(WorkspaceSnapshot.self, from: old).manualOffsets == nil)
     }
 }
+
+@Suite struct CustomSizeTests {
+    @Test func sizesRoundTripAndOldJSONDecodes() throws {
+        var g = CanvasGraph()
+        let r = g.addRoot(URL(fileURLWithPath: "/r"))
+        let snap = WorkspaceSnapshot(name: "x", graph: g, customSizes: [PaneSize(id: r, width: 640, height: 480)])
+        let data = try JSONEncoder().encode(snap)
+        let back = try JSONDecoder().decode(WorkspaceSnapshot.self, from: data)
+        #expect(back.customSizes == [PaneSize(id: r, width: 640, height: 480)])
+
+        // Workspaces saved before resizing existed have no customSizes key.
+        var obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        obj["customSizes"] = nil
+        let old = try JSONSerialization.data(withJSONObject: obj)
+        #expect(try JSONDecoder().decode(WorkspaceSnapshot.self, from: old).customSizes == nil)
+    }
+}

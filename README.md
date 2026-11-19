@@ -28,6 +28,8 @@ Only the Command Line Tools are required. Notes on that setup:
   text/code, and anything Quick Look can render; system frameworks only).
 - Drag a pane's header to move it with the panes opened from it; ⌥-drag moves just that pane.
   **Arrange Automatically** (⌥⌘L) resets the layout.
+- Drag a pane's right edge, bottom edge or corner to resize it; double-click the edge
+  (or right-click › Reset Size) to go back to the automatic size. Sizes are saved with workspaces.
 - Drag or scroll the empty canvas to pan; pinch or ⌘-scroll to zoom; ⌘9 fits all panes.
 - Sidebar click replaces the canvas; ⌘-click adds another root.
 
