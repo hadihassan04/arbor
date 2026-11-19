@@ -102,7 +102,9 @@ struct ArborCommands: Commands {
             Button("Actual Size") { model?.resetZoom() }.keyboardShortcut("0", modifiers: .command)
             Button("Fit to Window") { if let size { model?.fitToWindow(size) } }
                 .keyboardShortcut("9", modifiers: .command)
-            Button("Arrange Automatically") { withAnimation(.smooth) { model?.arrangeAutomatically() } }
+            Button("Arrange Automatically") {
+                if let size { withAnimation(.smooth) { model?.arrangeAutomatically(in: size) } }
+            }
                 .keyboardShortcut("l", modifiers: [.command, .option])
                 .disabled(model?.isManuallyArranged != true)
             Divider()

@@ -46,7 +46,7 @@ struct ContentView: View {
             }
             .help("Fit all panes into the window")
 
-            Button { withAnimation(.smooth) { model.arrangeAutomatically() } } label: {
+            Button { withAnimation(.smooth) { model.arrangeAutomatically(in: canvasSize) } } label: {
                 Label("Arrange Automatically", systemImage: "rectangle.3.group")
             }
             .disabled(!model.isManuallyArranged)

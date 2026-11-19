@@ -388,8 +388,12 @@ final class CanvasModel {
 
     func isResized(_ id: PaneID) -> Bool { customSizes[id] != nil }
 
-    func arrangeAutomatically() {
+    /// Puts every pane back in the automatic layout, then moves the view onto the
+    /// result so the arranged panes are on screen (they can land far from where the
+    /// view was).
+    func arrangeAutomatically(in viewSize: CGSize) {
         manualOffsets = [:]
+        showAll(in: viewSize)
     }
 
     var frames: [PaneID: CGRect] {
@@ -482,6 +486,17 @@ final class CanvasModel {
         let pad: CGFloat = 40
         let z = min((viewSize.width - pad * 2) / b.width, (viewSize.height - pad * 2) / b.height)
         setZoom(min(z, 1.5))
+        offset = CGSize(width: pad - b.minX * zoom, height: pad - b.minY * zoom)
+    }
+
+    /// Brings all panes into view. Keeps the current zoom when everything fits,
+    /// otherwise zooms out just enough (never zooms in).
+    func showAll(in viewSize: CGSize) {
+        let b = TreeLayout.bounds(frames)
+        guard b.width > 0, b.height > 0, viewSize.width > 0, viewSize.height > 0 else { return }
+        let pad: CGFloat = 40
+        let fit = min((viewSize.width - pad * 2) / b.width, (viewSize.height - pad * 2) / b.height)
+        if fit < zoom { setZoom(fit) }
         offset = CGSize(width: pad - b.minX * zoom, height: pad - b.minY * zoom)
     }
 
