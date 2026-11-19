@@ -20,12 +20,41 @@ Only the Command Line Tools are required. Notes on that setup:
 - `Scripts/test.sh` passes the swift-testing framework and macro plugin paths.
 
 ## Using it
+
+**Canvas**
 - Click a folder: opens it as a new linked pane to the right; other open panes stay.
 - ⌥-click a folder: opens it and replaces this pane's other children (column-browser style).
-- ⌘-click / ⇧-click: change the selection only.
+- Click a file (or arrow onto it): shows it in a preview pane (images, PDF, audio/video,
+  text/code, and anything Quick Look can render; system frameworks only).
+- Drag a pane's header to move it with the panes opened from it; ⌥-drag moves just that pane.
+  **Arrange Automatically** (⌥⌘L) resets the layout.
 - Drag or scroll the empty canvas to pan; pinch or ⌘-scroll to zoom; ⌘9 fits all panes.
 - Sidebar click replaces the canvas; ⌘-click adds another root.
-- Per-pane filter: `report .pdf >10mb <500kb /folder`.
-- Space: Quick Look popup. Clicking a file (or arrowing onto one) shows it as a preview pane on the canvas.
 
-See `docs/PLAN.md` for the roadmap and `LOG.md` for the development log.
+**Files**
+- ⌘/⇧-click select; ↑/↓, ←/→ move between rows and panes; type to jump to a name.
+- Space: Quick Look. Return: rename. ⌘O / ⌘↓: open. ⌘⌫: move to Trash.
+- Drag files between panes or to/from Finder (same disk moves, other disk copies;
+  ⌥ copies, ⌘ moves). Progress shows in the transfers panel.
+- Right-click: Open With, Open in Finder, Show in Finder, Duplicate, Make Alias,
+  Compress, Copy Path, Preview in Pane.
+- Per-pane filter: `report .pdf >10mb <500kb /folder`.
+
+**Search**
+- Toolbar search uses Arbor's own background index (SQLite, kept current with
+  FSEvents): `resume .pdf`, `>100mb`, `in:~/Documents`, `modified:<7d`.
+
+**Workspaces & settings**
+- Save/restore pane arrangements from the sidebar; the last session reopens at launch.
+- Settings (⌘,): start folder, appearance, index, default folder viewer, privacy.
+
+**Full Disk Access**
+- macOS asks per protected folder (Desktop, Documents, cloud drives, …) unless the
+  app has Full Disk Access. On first launch Arbor offers to open the right System
+  Settings page and waits; protected folders aren't touched until you decide.
+- `Scripts/build-app.sh` signs with your Apple Development / Developer ID identity
+  if one is installed (override with `ARBOR_SIGN_IDENTITY`), so the grant survives
+  rebuilds.
+
+See `docs/PLAN.md` for the roadmap, `docs/previews.md` for the preview design and
+`LOG.md` for the development log.

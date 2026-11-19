@@ -135,3 +135,4 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   Fix: eager layout (`allowsNonContiguousLayout = false`, `ensureLayout` +
   `sizeToFit` when text is set and in the host container's `layout()`), text
   preview cap lowered 2 MB → 512 KB.
+- **lead** — Docs refresh: README usage (canvas, files, search, workspaces, Full Disk Access), PLAN architecture/status/known issues, previews.md (512 KB eager text layout, click-to-preview).

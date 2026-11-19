@@ -12,20 +12,23 @@ Builds with Command Line Tools only (no Xcode): `make app`, `make test`, `make r
 ## Architecture
 
 ```
-Sources/ArborCore   pure, testable logic (no SwiftUI)
-  FileItem            file metadata model
-  DirectoryLoader     lists a folder (async)
-  SortOrder           sorting (name/size/date/kind, folders first)
-  FilterQuery         per-pane filter language: text, .ext, >10mb, <500kb
-  CanvasGraph         panes as a tree of nodes (root(s) → children)
-  TreeLayout          positions panes on the canvas (tidy left→right tree)
-  BranchPalette       colour per branch
-  FolderComparer      left/right diff of two folders         (phase 2)
-  DuplicateFinder     size → hash grouping                    (phase 2)
-  BatchRenamer        rename rules + preview                  (phase 2)
-Sources/Arbor       the app (SwiftUI)
-  ArborApp, ContentView, Sidebar, CanvasView, PaneView, StatusBar, commands
-Tests/ArborCoreTests swift-testing
+Sources/ArborCore        pure, testable logic (no SwiftUI)
+  FileItem, DirectoryLoader, SortOrder, FilterQuery
+  CanvasGraph            panes as a tree: folder + preview nodes, pinned branches
+  TreeLayout, BranchPalette
+  WorkspaceSnapshot      Codable workspaces/session (graph, pane state, manual offsets)
+  FolderComparer, DuplicateFinder, BatchRenamer   (engines; UI pending)
+  Index/                 IndexStore (SQLite FTS), Indexer, FileWatcher (FSEvents),
+                         SearchQuery, IndexService
+Sources/Arbor            the app (SwiftUI + AppKit)
+  ArborApp, ContentView, SidebarView, StatusBar, Menus, SettingsView, AppSettings
+  CanvasModel, CanvasView (screen-space background, equatable pane layer), PaneDrag
+  PaneState, PaneView, KeyboardNav, QuickLook, DragDrop, Transfers*, FolderWatch,
+  FileOps, ItemActions
+  PreviewState, PreviewPaneView (native previews, see docs/previews.md)
+  Search (index + results panel), Workspaces, SystemIntegration (URL scheme,
+  Services, session), FullDiskAccess (AccessGate + welcome sheet), ViewState
+Tests/ArborCoreTests     swift-testing (70 tests)
 ```
 
 ## Status (2026-11-19)
@@ -41,17 +44,30 @@ Tests/ArborCoreTests swift-testing
 - [x] Background index (SQLite FTS + FSEvents) and toolbar search with results panel
 - [x] arbor:// URL scheme, Services "Open in Arbor", default folder viewer option
 - [x] Core engines (logic only): folder compare, duplicate finder, batch rename
+- [x] Draggable panes (with subtree; ⌥ alone), Arrange Automatically, saved offsets
+- [x] Full Disk Access: first-launch gate + welcome sheet, Settings › Privacy;
+      stable code signing so grants survive rebuilds
 
 ### Next
 - [ ] UI for Compare Folders (select two panes → diff view, copy across)
 - [ ] UI for Find Duplicates (scan a pane/root → groups → trash extras)
 - [ ] UI for Batch Rename (rules editor with live preview)
-- [ ] Cloud-storage / protected folder access prompt (GoogleDrive "Can't Open Folder")
 - [ ] Shelf (temporary holding area), Tags (Finder tags) in sidebar
 - [ ] Per-pane views: grid / gallery / tree
 - [ ] ⌘K command palette; folder sizes; Git status badges
-- [ ] Manual QA pass of: Quick Look, drag & drop, Services, arbor://, default viewer
+- [ ] Manual QA pass of: drag & drop, pane dragging, previews under zoom,
+      Services, arbor://, default viewer, first-launch Full Disk Access flow
 - [ ] App icon, signed/notarised release build, CI (GitHub Actions: build + test)
+
+### Known issues
+- Previews: AppKit-backed previews (PDF/text/Quick Look) look soft above 100 % zoom
+  until redrawn; scrolling over an image preview does nothing; renamed/trashed
+  previewed files don't update their pane; the 4 most recent previews stay live
+  even off-screen.
+- Copy/move badge during a drag reflects only the first file; byte progress rarely
+  shows for same-disk (APFS clone) copies.
+- A very busy folder reloads its pane about every 150 ms.
+- Index: no resume after a crash mid-crawl; no handling of unmount/remount.
 
 ### Later
 - Folder sync & versioned (encrypted) backup, SFTP drives, archive browsing,
@@ -59,6 +75,7 @@ Tests/ArborCoreTests swift-testing
   eject-before-sleep helper, localisation.
 
 ## Work split (agents)
-Agents work on disjoint files, each with its own `--scratch-path`, and
-report back; the lead integrates, builds, tests and commits.
+Agents work in isolated git worktrees on disjoint files and report back; the
+lead merges, builds, tests and commits. Agents must not send synthetic
+keystrokes/clicks while the user is at the machine.
 Progress is recorded in `LOG.md`.

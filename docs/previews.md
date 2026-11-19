@@ -12,7 +12,7 @@ are used; nothing is bundled or installed.
 | SVG | `.svg` | `NSImage(contentsOf:)` → SwiftUI `Image` | NSImage renders SVG natively (macOS 14+) |
 | PDF | `.pdf` | PDFKit `PDFView` (continuous, auto-scaled) | Scrolling, text selection, page thumbnails for snapshots |
 | Audio / video | `.audiovisualContent` and playable | AVKit `AVPlayerView` (inline controls, no autoplay) | Native transport controls; unplayable containers fall back to Quick Look |
-| Plain text, code, Markdown, JSON, XML, CSV, logs, scripts | `.text` / `.sourceCode` / `.json` / `.xml` (not HTML/RTF), or no type but sniffed as UTF-8 without NULs | `NSTextView` (monospaced, read-only, selectable), first 2 MB only | Fast lazy layout for big files; QLPreviewView is slower and less predictable for code |
+| Plain text, code, Markdown, JSON, XML, CSV, logs, scripts | `.text` / `.sourceCode` / `.json` / `.xml` (not HTML/RTF), or no type but sniffed as UTF-8 without NULs | `NSTextView` (monospaced, read-only, selectable), first 512 KB only, laid out eagerly | QLPreviewView is slower and less predictable for code. Layout must be eager: lazy (non-contiguous) layout resized the text view inside `drawRect:`, which crashed the app under SwiftUI (see LOG.md, 2026-11-19) |
 | RTF / RTFD | `.rtf`, `.rtfd` | `NSTextView` with `NSAttributedString(url:)` | Keeps formatting |
 | Everything else: Office (docx/xlsx/pptx), Pages/Numbers/Keynote, HTML, fonts, USDZ/3D, GIF (animated), archives, apps | fallback | QuickLookUI `QLPreviewView` | Renders anything the system's Quick Look extensions support |
 
@@ -72,11 +72,10 @@ hit-testing/convert are transformed correctly. Consequences:
 
 - A folder pane has at most one **unpinned** preview child that follows the
   selection; pinned previews stay. Preview panes never have children.
-- Header **Preview** toggle (`sidebar.right`) per folder pane: selecting a single
-  file (click, ↑/↓, type-select) opens/updates the linked preview. While an unpinned
-  preview is open it follows the selection even with the toggle off.
-- Context menu on a file: **Preview in Pane**. Clicking a file (or selecting it with ↑/↓) opens/updates the
-  preview for the selection (Space stays the Quick Look panel). With a preview pane
+- Selecting a single file (click, ↑/↓, type-select) opens or updates the folder
+  pane's linked preview, the same way clicking a folder opens a folder pane.
+  Space stays the Quick Look popup. Context menu on a file: **Preview in Pane**;
+  Canvas menu: **Toggle Preview Pane**. Pin a preview to keep it while selecting others. With a preview pane
   active: Esc closes it, ← returns to its folder, Space opens Quick Look.
 - Double-click still opens the file in its default app.
 - Scroll over a preview scrolls its content (the canvas `EventMonitor` only pans
