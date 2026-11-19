@@ -32,9 +32,6 @@ struct PaneDragHandle: ViewModifier {
                         last = .zero
                     }
             )
-            .onHover { inside in
-                if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
-            }
     }
 }
 

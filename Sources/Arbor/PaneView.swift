@@ -47,11 +47,11 @@ struct PaneView: View {
         HStack(spacing: 6) {
             if model.graph[pane.id]?.parent != nil {
                 Button { model.close(pane.id) } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.paneHeader)
                     .help("Close pane")
             } else {
                 Button { model.goUp(pane.id) } label: { Image(systemName: "chevron.up") }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.paneHeader)
                     .help("Enclosing folder")
             }
             Spacer(minLength: 0)
@@ -62,7 +62,7 @@ struct PaneView: View {
             Button { pane.isFilterVisible.toggle(); if !pane.isFilterVisible { pane.filterText = "" } } label: {
                 Image(systemName: pane.filterText.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.paneHeader)
             .help("Filter this folder")
             Text("\(pane.visibleItems.count)")
                 .font(.callout).monospacedDigit().foregroundStyle(.secondary)

@@ -35,14 +35,14 @@ struct PreviewPaneView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 2) {
             Button { model.close(preview.id) } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.paneHeader)
                 .help("Close preview")
             Button { model.setPinned(preview.id, !isPinned) } label: {
                 Image(systemName: isPinned ? "pin.fill" : "pin")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.paneHeader)
             .help(isPinned ? "Unpin: follow the selection again" : "Pin: keep this preview when the selection changes")
             Spacer(minLength: 0)
             Image(nsImage: NSWorkspace.shared.icon(forFile: preview.url.path))
@@ -51,10 +51,10 @@ struct PreviewPaneView: View {
             Spacer(minLength: 0)
             Text(preview.info).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
             Button { NSWorkspace.shared.open(preview.url) } label: { Image(systemName: "arrow.up.forward.app") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.paneHeader)
                 .help("Open in default app")
             Button { FileOps.reveal([preview.url]) } label: { Image(systemName: "folder") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.paneHeader)
                 .help("Show in Finder")
         }
         .padding(.horizontal, 10)
