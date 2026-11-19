@@ -12,7 +12,8 @@ extension PaneView {
         HStack(spacing: 10) {
             columnButton(.name)
             columnButton(.size)
-            columnButton(.dateModified)
+            columnButton(.dateModified, title: "Date")
+                .help("Sort by date modified")
             Spacer(minLength: 4)
             Button { stepThumbnailSize(by: -1) } label: { Image(systemName: "photo").font(.system(size: 9)) }
                 .buttonStyle(.plain)

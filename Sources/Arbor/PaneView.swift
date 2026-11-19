@@ -104,10 +104,10 @@ struct PaneView: View {
         .frame(height: Metrics.columnHeaderHeight)
     }
 
-    func columnButton(_ key: SortKey) -> some View {
+    func columnButton(_ key: SortKey, title: String? = nil) -> some View {
         Button { pane.sort.toggle(key) } label: {
             HStack(spacing: 2) {
-                Text(key.title)
+                Text(title ?? key.title).lineLimit(1)
                 if pane.sort.key == key {
                     Image(systemName: pane.sort.ascending ? "chevron.up" : "chevron.down").font(.caption2)
                 }
