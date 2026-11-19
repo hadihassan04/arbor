@@ -29,6 +29,8 @@ extension PaneWindowController {
         let shift = mods.contains(.shift)
         let command = mods.contains(.command)
         let plain = mods.subtracting(.shift).isEmpty
+        /// In icon mode arrows move in the grid; ⇧ extends the selection in all four directions.
+        let icons = pane.viewMode == .icons
         var handled = true
 
         switch event.keyCode {
@@ -37,13 +39,32 @@ extension PaneWindowController {
         case KeyCode.down where command && !shift:
             openSelection(in: pane, model: model)          // ⌘↓ opens
         case KeyCode.up where plain, KeyCode.down where plain:
-            pane.moveSelection(by: event.keyCode == KeyCode.up ? -1 : 1, extend: shift)
+            if icons {
+                KeyboardActions.moveInGrid(pane, model: model, event.keyCode == KeyCode.up ? .up : .down, extend: shift)
+            } else {
+                pane.moveSelection(by: event.keyCode == KeyCode.up ? -1 : 1, extend: shift)
+            }
         case KeyCode.home where plain, KeyCode.up where mods == [.option]:
             pane.selectFirst()
         case KeyCode.end where plain, KeyCode.down where mods == [.option]:
             pane.selectLast()
         case KeyCode.pageUp where plain, KeyCode.pageDown where plain:
-            pane.moveSelection(by: event.keyCode == KeyCode.pageUp ? -10 : 10, extend: shift)
+            if icons {
+                KeyboardActions.pageInGrid(pane, model: model, down: event.keyCode == KeyCode.pageDown, extend: shift)
+            } else {
+                pane.moveSelection(by: event.keyCode == KeyCode.pageUp ? -10 : 10, extend: shift)
+            }
+        case KeyCode.right where icons && plain:
+            // Move right; past the end of a row → opens the selected folder to the right, like in the list.
+            if KeyboardActions.moveInGrid(pane, model: model, .right, extend: shift) == .rightEdge, !shift {
+                openFolderToTheRight(from: pane, model: model)
+            }
+        case KeyCode.left where icons && plain:
+            // Move left; from the first column → back to the parent pane, like in the list.
+            if KeyboardActions.moveInGrid(pane, model: model, .left, extend: shift) == .leftEdge, !shift,
+               let parent = model.graph[pane.id]?.parent {
+                model.activePane = parent
+            }
         case KeyCode.right where mods.isEmpty:
             openFolderToTheRight(from: pane, model: model)
         case KeyCode.left where mods.isEmpty:
@@ -136,6 +157,26 @@ extension PaneWindowController {
 
 @MainActor
 enum KeyboardActions {
+    /// Arrow key in icon mode: moves the cursor one cell. Returns the step taken, so the
+    /// caller can act on reaching the left/right edge.
+    @discardableResult
+    static func moveInGrid(_ pane: PaneState, model: CanvasModel, _ direction: IconGrid.Direction,
+                           extend: Bool) -> IconGrid.Step? {
+        let step = model.iconGrid(for: pane).step(from: pane.cursorIndex, direction, count: pane.visibleItems.count)
+        if case .to(let i) = step { pane.moveCursor(to: i, extend: extend) }
+        return step
+    }
+
+    /// Page Up/Down in icon mode: moves by about one screenful of rows.
+    static func pageInGrid(_ pane: PaneState, model: CanvasModel, down: Bool, extend: Bool) {
+        let grid = model.iconGrid(for: pane)
+        let visible = model.paneSize(pane.id).height - Metrics.headerHeight - Metrics.columnHeaderHeight
+        let rows = max(1, Int(visible / (grid.cellHeight + IconGrid.spacing)))
+        if let i = grid.index(from: pane.cursorIndex, movingRows: down ? rows : -rows, count: pane.visibleItems.count) {
+            pane.moveCursor(to: i, extend: extend)
+        }
+    }
+
     /// ⌘↓ / ⌘O: folders open as panes, files open in their default app.
     static func openSelection(in pane: PaneState, model: CanvasModel) {
         let items = pane.selectedItems

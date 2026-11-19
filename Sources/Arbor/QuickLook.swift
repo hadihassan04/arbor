@@ -139,13 +139,28 @@ extension PaneWindowController: @preconcurrency QLPreviewPanelDataSource, @preco
         .zero
     }
 
-    /// ↑/↓ (⇧ extends) move the active pane's selection and refresh the preview.
+    /// ↑/↓ (⇧ extends) move the active pane's selection and refresh the preview;
+    /// in icon mode ←/→ too, and ↑/↓ move by a grid row.
     @discardableResult
     func handlePreviewKey(_ event: NSEvent) -> Bool {
-        guard let pane = model?.active else { return false }
+        guard let model, let pane = model.active else { return false }
+        let extend = event.modifierFlags.contains(.shift)
+        if pane.viewMode == .icons {
+            let direction: IconGrid.Direction
+            switch event.keyCode {
+            case KeyCode.up: direction = .up
+            case KeyCode.down: direction = .down
+            case KeyCode.left: direction = .left
+            case KeyCode.right: direction = .right
+            default: return false
+            }
+            KeyboardActions.moveInGrid(pane, model: model, direction, extend: extend)
+            QuickLook.reloadIfVisible()
+            return true
+        }
         switch event.keyCode {
-        case KeyCode.up: pane.moveSelection(by: -1, extend: event.modifierFlags.contains(.shift))
-        case KeyCode.down: pane.moveSelection(by: 1, extend: event.modifierFlags.contains(.shift))
+        case KeyCode.up: pane.moveSelection(by: -1, extend: extend)
+        case KeyCode.down: pane.moveSelection(by: 1, extend: extend)
         default: return false
         }
         QuickLook.reloadIfVisible()
