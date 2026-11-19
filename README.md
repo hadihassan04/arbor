@@ -56,5 +56,5 @@ Only the Command Line Tools are required. Notes on that setup:
   if one is installed (override with `ARBOR_SIGN_IDENTITY`), so the grant survives
   rebuilds.
 
-See `docs/PLAN.md` for the roadmap, `docs/previews.md` for the preview design and
+See `ROADMAP.md` for what's next, `docs/PLAN.md` for architecture and status, `docs/previews.md` for the preview design and
 `LOG.md` for the development log.

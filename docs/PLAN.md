@@ -48,31 +48,8 @@ Tests/ArborCoreTests     swift-testing (70 tests)
 - [x] Full Disk Access: first-launch gate + welcome sheet, Settings › Privacy;
       stable code signing so grants survive rebuilds
 
-### Next
-- [ ] UI for Compare Folders (select two panes → diff view, copy across)
-- [ ] UI for Find Duplicates (scan a pane/root → groups → trash extras)
-- [ ] UI for Batch Rename (rules editor with live preview)
-- [ ] Shelf (temporary holding area), Tags (Finder tags) in sidebar
-- [ ] Per-pane views: grid / gallery / tree
-- [ ] ⌘K command palette; folder sizes; Git status badges
-- [ ] Manual QA pass of: drag & drop, pane dragging, previews under zoom,
-      Services, arbor://, default viewer, first-launch Full Disk Access flow
-- [ ] App icon, signed/notarised release build, CI (GitHub Actions: build + test)
-
-### Known issues
-- Previews: AppKit-backed previews (PDF/text/Quick Look) look soft above 100 % zoom
-  until redrawn; scrolling over an image preview does nothing; renamed/trashed
-  previewed files don't update their pane; the 4 most recent previews stay live
-  even off-screen.
-- Copy/move badge during a drag reflects only the first file; byte progress rarely
-  shows for same-disk (APFS clone) copies.
-- A very busy folder reloads its pane about every 150 ms.
-- Index: no resume after a crash mid-crawl; no handling of unmount/remount.
-
-### Later
-- Folder sync & versioned (encrypted) backup, SFTP drives, archive browsing,
-  image/audio conversion, terminal pane, catalog of disconnected drives,
-  eject-before-sleep helper, localisation.
+### Next, known issues, later
+See [`ROADMAP.md`](../ROADMAP.md).
 
 ## Work split (agents)
 Agents work in isolated git worktrees on disjoint files and report back; the
