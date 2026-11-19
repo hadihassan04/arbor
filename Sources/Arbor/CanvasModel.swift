@@ -326,14 +326,36 @@ final class CanvasModel {
         return defaultPaneSize(id)
     }
 
-    /// Size before any manual resize: folder panes fit their rows, previews fit their content.
+    /// Size before any manual resize: folder panes fit their rows (or icon grid, up to a
+    /// limit), previews fit their content.
     func defaultPaneSize(_ id: PaneID) -> CGSize {
         if let preview = previews[id] { return previewSize(preview) }
-        let count = panes[id]?.visibleItems.count ?? 0
-        let rows = min(max(count, Metrics.minRows), Metrics.maxRows)
-        var h = Metrics.headerHeight + Metrics.columnHeaderHeight + CGFloat(rows) * Metrics.rowHeight + 6
-        if panes[id]?.isFilterVisible == true { h += Metrics.filterHeight }
-        return CGSize(width: Metrics.paneWidth, height: h)
+        guard let pane = panes[id] else {
+            return CGSize(width: Metrics.paneWidth,
+                          height: Metrics.headerHeight + Metrics.columnHeaderHeight
+                              + CGFloat(Metrics.minRows) * Metrics.rowHeight + 6)
+        }
+        let count = pane.visibleItems.count
+        var h = Metrics.headerHeight + Metrics.columnHeaderHeight + (pane.isFilterVisible ? Metrics.filterHeight : 0)
+        switch pane.viewMode {
+        case .list:
+            let rows = min(max(count, Metrics.minRows), Metrics.maxRows)
+            h += CGFloat(rows) * pane.rowHeight + 6
+            return CGSize(width: Metrics.paneWidth, height: h)
+        case .icons:
+            let width = max(Metrics.paneWidth, Metrics.iconPaneWidth)
+            let grid = IconGrid(width: width, thumbnail: pane.thumbnailSize)
+            // At least one full row, at most the cap (or one row if a single row is taller).
+            let content = grid.contentHeight(count: max(count, 1))
+            let cap = max(Metrics.iconMaxContentHeight, grid.contentHeight(count: 1))
+            h += min(content, cap) + 1
+            return CGSize(width: width, height: h)
+        }
+    }
+
+    /// The icon grid of a pane at its current width (for keyboard navigation and branch lines).
+    func iconGrid(for pane: PaneState) -> IconGrid {
+        IconGrid(width: paneSize(pane.id).width, thumbnail: pane.thumbnailSize)
     }
 
     private func previewSize(_ p: PreviewState) -> CGSize {
@@ -443,9 +465,17 @@ final class CanvasModel {
             let listTop = pf.minY + Metrics.headerHeight + Metrics.columnHeaderHeight
                 + (ps.isFilterVisible ? Metrics.filterHeight : 0)
             let listBottom = pf.maxY - 6
-            var y = listTop + Metrics.rowHeight / 2
-            if let row = ps.index(of: node.url) {
-                y = listTop + CGFloat(row) * Metrics.rowHeight + Metrics.rowHeight / 2 - ps.scrollY
+            let index = ps.index(of: node.url)
+            var y: CGFloat
+            switch ps.viewMode {
+            case .list:
+                let rh = ps.rowHeight
+                y = listTop + rh / 2
+                if let index { y = listTop + CGFloat(index) * rh + rh / 2 - ps.scrollY }
+            case .icons:
+                // From the folder's thumbnail, following the grid's scroll.
+                let grid = IconGrid(width: pf.width, thumbnail: ps.thumbnailSize)
+                y = listTop + grid.thumbnailMidY(index ?? 0) - ps.scrollY
             }
             y = min(max(y, listTop + 4), listBottom - 4)
             return Connector(
