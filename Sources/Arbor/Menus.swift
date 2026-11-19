@@ -55,6 +55,8 @@ struct PaneMenu: View {
         Button("Open in Finder") { FileOps.openInFinder(pane.url) }
         Button("Show in Finder") { FileOps.reveal([pane.url]) }
         Button("Copy Path") { FileOps.copyPaths([pane.url]) }
+        Divider()
+        PaneViewMenu(pane: pane)
         if model.isResized(pane.id) {
             Divider()
             Button("Reset Size") { model.resetSize(pane.id) }
@@ -63,6 +65,31 @@ struct PaneMenu: View {
             Divider()
             Button("Close Pane") { model.close(pane.id) }
         }
+    }
+}
+
+/// View mode and icon size choices for a pane (checkmarked items).
+struct PaneViewMenu: View {
+    let pane: PaneState
+
+    var body: some View {
+        Toggle("View as List", isOn: modeBinding(.list))
+        Toggle("View as Icons", isOn: modeBinding(.icons))
+        if pane.viewMode == .icons {
+            Menu("Icon Size") {
+                ForEach(ThumbnailSizePreset.allCases, id: \.self) { preset in
+                    Toggle(preset.title, isOn: Binding(
+                        get: { abs(pane.thumbnailSize - preset.rawValue) < 0.5 },
+                        set: { _ in pane.thumbnailSize = preset.rawValue }))
+                }
+            }
+        } else {
+            Toggle("Large Icons", isOn: Binding(get: { pane.largeListIcons }, set: { pane.largeListIcons = $0 }))
+        }
+    }
+
+    private func modeBinding(_ mode: PaneViewMode) -> Binding<Bool> {
+        Binding(get: { pane.viewMode == mode }, set: { if $0 { pane.viewMode = mode } })
     }
 }
 
@@ -108,6 +135,12 @@ struct ArborCommands: Commands {
                 .keyboardShortcut("l", modifiers: [.command, .option])
                 .disabled(model?.isManuallyArranged != true)
             Divider()
+            Button("View as List") { model?.active?.viewMode = .list }
+                .keyboardShortcut("1", modifiers: .command)
+                .disabled(model?.active == nil)
+            Button("View as Icons") { model?.active?.viewMode = .icons }
+                .keyboardShortcut("2", modifiers: .command)
+                .disabled(model?.active == nil)
             Button("Filter Active Pane") { model?.active?.isFilterVisible.toggle() }
                 .keyboardShortcut("f", modifiers: [.command, .option])
             Button("Toggle Preview Pane") {

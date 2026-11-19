@@ -2,26 +2,30 @@ import AppKit
 import ArborCore
 import SwiftUI
 
-/// One folder on the canvas: header, optional filter, column headers, rows.
+/// One folder on the canvas: header, optional filter, then either column headers and
+/// rows (list mode) or a size bar and a thumbnail grid (icon mode, see PaneIconsView.swift).
 struct PaneView: View {
     let model: CanvasModel
     @Bindable var pane: PaneState
-    @ViewState private var renameText = ""
-    @FocusState private var renameFocused: Bool
+    @ViewState var renameText = ""
+    @FocusState var renameFocused: Bool
     /// Folder row currently under a drag, or the pane itself while a drag hovers its background.
-    @ViewState private var dropRow: URL?
+    @ViewState var dropRow: URL?
     @ViewState private var paneDropTargeted = false
 
-    private var isActive: Bool { model.activePane == pane.id }
+    var isActive: Bool { model.activePane == pane.id }
     private var accent: Color { model.color(of: pane.id) }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             if pane.isFilterVisible { filterField }
-            columnHeaders
+            switch pane.viewMode {
+            case .list: columnHeaders
+            case .icons: iconBar
+            }
             Divider()
-            rows
+            content
         }
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
         .overlay(
@@ -59,6 +63,11 @@ struct PaneView: View {
                 .resizable().frame(width: 18, height: 18)
             Text(pane.title).font(.headline).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
+            Button { pane.viewMode = pane.viewMode == .list ? .icons : .list } label: {
+                Image(systemName: pane.viewMode == .list ? "square.grid.2x2" : "list.bullet")
+            }
+            .buttonStyle(.paneHeader)
+            .help(pane.viewMode == .list ? "View as Icons" : "View as List")
             Button { pane.isFilterVisible.toggle(); if !pane.isFilterVisible { pane.filterText = "" } } label: {
                 Image(systemName: pane.filterText.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             }
@@ -95,7 +104,7 @@ struct PaneView: View {
         .frame(height: Metrics.columnHeaderHeight)
     }
 
-    private func columnButton(_ key: SortKey) -> some View {
+    func columnButton(_ key: SortKey) -> some View {
         Button { pane.sort.toggle(key) } label: {
             HStack(spacing: 2) {
                 Text(key.title)
@@ -109,7 +118,7 @@ struct PaneView: View {
 
     // MARK: Rows
 
-    @ViewBuilder private var rows: some View {
+    @ViewBuilder private var content: some View {
         if let error = pane.error {
             ContentUnavailableView("Can't Open Folder", systemImage: "lock", description: Text(error))
                 .font(.caption)
@@ -117,24 +126,31 @@ struct PaneView: View {
             Text(pane.filterText.isEmpty ? "Empty folder" : "Nothing matches the filter")
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if pane.viewMode == .icons {
+            iconGrid
         } else {
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(pane.visibleItems) { item in
-                            row(item).id(item.url)
-                        }
+            rows
+        }
+    }
+
+    private var rows: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0) {
+                    ForEach(pane.visibleItems) { item in
+                        row(item).id(item.url)
                     }
-                    .padding(.bottom, 4)
                 }
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
-                    pane.scrollY = y
-                }
-                // Keep the keyboard cursor row visible (minimal scroll).
-                .onChange(of: pane.cursor) { _, url in
-                    if let url { proxy.scrollTo(url) }
-                }
+                .padding(.bottom, 4)
             }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
+                pane.scrollY = y
+            }
+            // Keep the keyboard cursor row visible (minimal scroll).
+            .onChange(of: pane.cursor) { _, url in
+                if let url { proxy.scrollTo(url) }
+            }
+            .onAppear { if let url = pane.cursor { proxy.scrollTo(url) } }
         }
     }
 
@@ -143,15 +159,14 @@ struct PaneView: View {
         let branch = model.childBranchColor(for: item, in: pane.id)
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
-                    .resizable().frame(width: 16, height: 16)
+                if pane.largeListIcons {
+                    FileThumbnail(item: item, size: Metrics.largeRowHeight - 6)
+                } else {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+                        .resizable().frame(width: 16, height: 16)
+                }
                 if pane.renaming == item.url {
-                    TextField("Name", text: $renameText)
-                        .textFieldStyle(.plain)
-                        .focused($renameFocused)
-                        .onAppear { renameText = item.name; renameFocused = true }
-                        .onSubmit { commitRename(item) }
-                        .onExitCommand { pane.renaming = nil }
+                    renameField(item).textFieldStyle(.plain)
                 } else {
                     Text(item.name).lineLimit(1).truncationMode(.middle)
                 }
@@ -172,7 +187,7 @@ struct PaneView: View {
         .font(.system(size: 12))
         .monospacedDigit()
         .padding(.horizontal, 10)
-        .frame(height: Metrics.rowHeight)
+        .frame(height: pane.rowHeight)
         .background {
             if dropRow == item.url {
                 RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2)
@@ -186,12 +201,24 @@ struct PaneView: View {
             }
         }
         .foregroundStyle(selected && isActive ? Color.white : Color.primary)
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) { open(item) }
-        .simultaneousGesture(TapGesture(count: 1).onEnded { click(item) })
-        .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in beginDrag(item) })
-        .contextMenu { ItemMenu(model: model, pane: pane, item: item, startRename: { startRename(item) }) }
-        .modifier(FolderDropTarget(item: item, targeted: $dropRow))
+        .modifier(itemInteractions(item))
+    }
+
+    /// Click, double-click, drag, context menu and folder drop target: shared by rows and icons.
+    func itemInteractions(_ item: FileItem) -> ItemInteractions {
+        ItemInteractions(
+            item: item, dropRow: $dropRow,
+            open: { open(item) }, click: { click(item) }, beginDrag: { beginDrag(item) },
+            menu: { ItemMenu(model: model, pane: pane, item: item, startRename: { startRename(item) }) })
+    }
+
+    /// Inline name editor for `item` (style it at the call site).
+    func renameField(_ item: FileItem) -> some View {
+        TextField("Name", text: $renameText)
+            .focused($renameFocused)
+            .onAppear { renameText = item.name; renameFocused = true }
+            .onSubmit { commitRename(item) }
+            .onExitCommand { pane.renaming = nil }
     }
 
     /// Drags the whole selection if the row is part of it, otherwise just the row.
@@ -264,6 +291,26 @@ enum Formatters {
             return "Today " + d.formatted(date: .omitted, time: .shortened)
         }
         return d.formatted(date: .numeric, time: .shortened)
+    }
+}
+
+/// Gestures and menus every item view (row or icon) gets.
+struct ItemInteractions: ViewModifier {
+    let item: FileItem
+    @Binding var dropRow: URL?
+    let open: () -> Void
+    let click: () -> Void
+    let beginDrag: () -> Void
+    let menu: () -> ItemMenu
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { open() }
+            .simultaneousGesture(TapGesture(count: 1).onEnded { click() })
+            .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in beginDrag() })
+            .contextMenu { menu() }
+            .modifier(FolderDropTarget(item: item, targeted: $dropRow))
     }
 }
 
