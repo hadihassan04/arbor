@@ -13,6 +13,11 @@ enum Metrics {
     static let minRows = 3
     static let maxRows = 16
     static let filterHeight: CGFloat = 28
+    /// List rows with "Large Icons" on.
+    static let largeRowHeight: CGFloat = 34
+    /// Default width of a pane in icon mode, and the most icon content it grows to by itself.
+    static let iconPaneWidth: CGFloat = 540
+    static let iconMaxContentHeight: CGFloat = 460
     /// Branch connector stroke width (CanvasView should use this instead of a literal).
     static var lineWidth: CGFloat { CGFloat(AppSettings.double(.lineWidth, default: 2.5)) }
     static var branchColorsEnabled: Bool { AppSettings.bool(.branchColors, default: true) }
@@ -96,7 +101,9 @@ final class CanvasModel {
             guard let p = panes[pid] else { return nil }
             return .init(id: pid, state: PaneViewState(sort: p.sort, filterText: p.filterText,
                                                        isFilterVisible: p.isFilterVisible,
-                                                       autoPreview: p.autoPreview))
+                                                       autoPreview: p.autoPreview, viewMode: p.viewMode,
+                                                       thumbnailSize: p.thumbnailSize,
+                                                       largeListIcons: p.largeListIcons))
         }
         return WorkspaceSnapshot(id: id, name: name, graph: graph, panes: entries,
                                  zoom: Double(zoom), offsetX: Double(offset.width), offsetY: Double(offset.height),
@@ -135,6 +142,9 @@ final class CanvasModel {
             p.filterText = st.filterText
             p.isFilterVisible = st.isFilterVisible
             p.autoPreview = st.autoPreview
+            p.viewMode = st.viewMode
+            p.thumbnailSize = st.thumbnailSize
+            p.largeListIcons = st.largeListIcons
             panes[id] = p
         }
         zoom = min(max(CGFloat(snap.zoom), Self.zoomRange.lowerBound), Self.zoomRange.upperBound)

@@ -72,3 +72,58 @@ import Testing
         #expect(try JSONDecoder().decode(WorkspaceSnapshot.self, from: old).customSizes == nil)
     }
 }
+
+@Suite struct PaneViewModeTests {
+    @Test func viewModeAndThumbnailSizeRoundTrip() throws {
+        var g = CanvasGraph()
+        let r = g.addRoot(URL(fileURLWithPath: "/r"))
+        let state = PaneViewState(viewMode: .icons, thumbnailSize: 144, largeListIcons: true)
+        let snap = WorkspaceSnapshot(name: "x", graph: g, panes: [.init(id: r, state: state)])
+        let back = try JSONDecoder().decode(WorkspaceSnapshot.self, from: JSONEncoder().encode(snap))
+        #expect(back == snap)
+        #expect(back.state(for: r).viewMode == .icons)
+        #expect(back.state(for: r).thumbnailSize == 144)
+        #expect(back.state(for: r).largeListIcons)
+    }
+
+    @Test func oldPaneStateJSONDecodesAsList() throws {
+        // A pane entry saved before view modes existed.
+        let json = """
+        {"sort":{"key":"name","ascending":true,"foldersFirst":true},
+         "filterText":".pdf","isFilterVisible":true,"autoPreview":true}
+        """
+        let st = try JSONDecoder().decode(PaneViewState.self, from: Data(json.utf8))
+        #expect(st.viewMode == .list)
+        #expect(st.thumbnailSize == IconGrid.defaultThumbnail)
+        #expect(!st.largeListIcons)
+        #expect(st.autoPreview && st.isFilterVisible && st.filterText == ".pdf")
+    }
+
+    @Test func oldWorkspaceJSONDecodes() throws {
+        var g = CanvasGraph()
+        let r = g.addRoot(URL(fileURLWithPath: "/r"))
+        let snap = WorkspaceSnapshot(name: "x", graph: g,
+                                     panes: [.init(id: r, state: PaneViewState(viewMode: .icons, thumbnailSize: 64))])
+        var obj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snap)) as! [String: Any]
+        var panes = obj["panes"] as! [[String: Any]]
+        var state = panes[0]["state"] as! [String: Any]
+        state["viewMode"] = nil
+        state["thumbnailSize"] = nil
+        state["largeListIcons"] = nil
+        panes[0]["state"] = state
+        obj["panes"] = panes
+        let old = try JSONSerialization.data(withJSONObject: obj)
+        let back = try JSONDecoder().decode(WorkspaceSnapshot.self, from: old)
+        #expect(back.state(for: r) == PaneViewState())
+    }
+
+    @Test func unknownModeAndOutOfRangeSizeAreSanitised() throws {
+        let json = """
+        {"sort":{"key":"name","ascending":true,"foldersFirst":true},
+         "filterText":"","isFilterVisible":false,"viewMode":"gallery","thumbnailSize":9000}
+        """
+        let st = try JSONDecoder().decode(PaneViewState.self, from: Data(json.utf8))
+        #expect(st.viewMode == .list)
+        #expect(st.thumbnailSize == IconGrid.thumbnailRange.upperBound)
+    }
+}

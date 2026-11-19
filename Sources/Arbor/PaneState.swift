@@ -26,6 +26,20 @@ final class PaneState {
     var isFilterVisible = false
     /// Selecting a single file opens/updates this pane's linked preview pane.
     var autoPreview = false
+    /// List rows or icon grid. The new view starts scrolled to the top.
+    var viewMode: PaneViewMode = .list { didSet { if oldValue != viewMode { scrollY = 0 } } }
+    /// Thumbnail edge length in icon mode (points), kept inside `IconGrid.thumbnailRange`.
+    var thumbnailSize: Double = IconGrid.defaultThumbnail {
+        didSet {
+            let clamped = IconGrid.clampThumbnail(thumbnailSize)
+            if clamped != thumbnailSize { thumbnailSize = clamped }
+        }
+    }
+    /// Taller list rows showing small thumbnails.
+    var largeListIcons = false
+
+    /// Row height in list mode.
+    var rowHeight: CGFloat { largeListIcons ? max(Metrics.rowHeight, Metrics.largeRowHeight) : Metrics.rowHeight }
 
     private(set) var visibleItems: [FileItem] = []
 
@@ -122,6 +136,15 @@ final class PaneState {
         }
         select(index: next, extend: extend)
     }
+
+    /// Moves the keyboard cursor to the item at `index` (clamped).
+    func moveCursor(to index: Int, extend: Bool = false) {
+        guard !visibleItems.isEmpty else { return }
+        select(index: min(max(index, 0), visibleItems.count - 1), extend: extend)
+    }
+
+    /// Index of the keyboard cursor, falling back to the selection.
+    var cursorIndex: Int? { cursor.flatMap(index(of:)) ?? selectedIndices.first }
 
     func selectFirst() { if !visibleItems.isEmpty { select(index: 0, extend: false) } }
     func selectLast() { if !visibleItems.isEmpty { select(index: visibleItems.count - 1, extend: false) } }
