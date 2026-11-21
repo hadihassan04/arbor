@@ -55,8 +55,6 @@ struct PaneMenu: View {
         Button("Open in Finder") { FileOps.openInFinder(pane.url) }
         Button("Show in Finder") { FileOps.reveal([pane.url]) }
         Button("Copy Path") { FileOps.copyPaths([pane.url]) }
-        Divider()
-        PaneViewMenu(pane: pane)
         if model.isResized(pane.id) {
             Divider()
             Button("Reset Size") { model.resetSize(pane.id) }
@@ -68,28 +66,26 @@ struct PaneMenu: View {
     }
 }
 
-/// View mode and icon size choices for a pane (checkmarked items).
-struct PaneViewMenu: View {
-    let pane: PaneState
+/// List/Icons and icon size for every pane (checkmarked items), in the View menu.
+struct ViewModeMenuItems: View {
+    @Bindable var prefs = ViewPrefs.shared
 
     var body: some View {
-        Toggle("View as List", isOn: modeBinding(.list))
-        Toggle("View as Icons", isOn: modeBinding(.icons))
-        if pane.viewMode == .icons {
-            Menu("Icon Size") {
-                ForEach(ThumbnailSizePreset.allCases, id: \.self) { preset in
-                    Toggle(preset.title, isOn: Binding(
-                        get: { abs(pane.thumbnailSize - preset.rawValue) < 0.5 },
-                        set: { _ in pane.thumbnailSize = preset.rawValue }))
-                }
-            }
-        } else {
-            Toggle("Large Icons", isOn: Binding(get: { pane.largeListIcons }, set: { pane.largeListIcons = $0 }))
+        Toggle("as List", isOn: mode(.list)).keyboardShortcut("1", modifiers: .command)
+        Toggle("as Icons", isOn: mode(.icons)).keyboardShortcut("2", modifiers: .command)
+        Picker("Icon Size", selection: Binding(
+            get: { ThumbnailSizePreset.allCases.first { abs($0.rawValue - prefs.thumbnailSize) < 0.5 } },
+            set: { if let p = $0 { prefs.thumbnailSize = p.rawValue } })) {
+            ForEach(ThumbnailSizePreset.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
         }
+        .disabled(prefs.viewMode != .icons)
+        Toggle("Large Icons in List", isOn: $prefs.largeListIcons)
+            .disabled(prefs.viewMode != .list)
+        Divider()
     }
 
-    private func modeBinding(_ mode: PaneViewMode) -> Binding<Bool> {
-        Binding(get: { pane.viewMode == mode }, set: { if $0 { pane.viewMode = mode } })
+    private func mode(_ m: PaneViewMode) -> Binding<Bool> {
+        Binding(get: { prefs.viewMode == m }, set: { if $0 { prefs.viewMode = m } })
     }
 }
 
@@ -99,6 +95,7 @@ struct ArborCommands: Commands {
     @FocusedValue(\.canvasSize) private var size
 
     var body: some Commands {
+        CommandGroup(before: .toolbar) { ViewModeMenuItems() }
         CommandGroup(after: .newItem) {
             Button("Open") {
                 if let m = model, let p = m.active { KeyboardActions.openSelection(in: p, model: m) }
@@ -135,12 +132,6 @@ struct ArborCommands: Commands {
                 .keyboardShortcut("l", modifiers: [.command, .option])
                 .disabled(model?.isManuallyArranged != true)
             Divider()
-            Button("View as List") { model?.active?.viewMode = .list }
-                .keyboardShortcut("1", modifiers: .command)
-                .disabled(model?.active == nil)
-            Button("View as Icons") { model?.active?.viewMode = .icons }
-                .keyboardShortcut("2", modifiers: .command)
-                .disabled(model?.active == nil)
             Button("Filter Active Pane") { model?.active?.isFilterVisible.toggle() }
                 .keyboardShortcut("f", modifiers: [.command, .option])
             Button("Toggle Preview Pane") {

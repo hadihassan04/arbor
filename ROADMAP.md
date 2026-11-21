@@ -32,7 +32,7 @@ Built but not yet exercised by hand:
 ### 4. Pane views
 - [x] Grid (icons with Quick Look thumbnails, adjustable size), large-icon list rows
 - [ ] Gallery (large images, filmstrip), tree (expandable outline)
-- [x] Per-pane choice saved in workspaces
+- [x] One app-wide view choice (toolbar, View menu, ⌘1/⌘2), remembered across launches
 
 ### 5. Release
 - [x] App icon (original artwork): `Resources/AppIcon.icns`

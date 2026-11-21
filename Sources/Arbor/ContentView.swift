@@ -52,6 +52,8 @@ struct ContentView: View {
             .disabled(!model.isManuallyArranged)
             .help("Put panes you moved back into the automatic layout (⌥⌘L)")
 
+            ViewModeToolbarControls()
+
             ControlGroup {
                 Button { model.zoomOut() } label: { Label("Zoom Out", systemImage: "minus") }
                 Button { model.resetZoom() } label: {
@@ -94,5 +96,35 @@ extension FocusedValues {
     var canvasSize: CGSize? {
         get { self[CanvasSizeKey.self] }
         set { self[CanvasSizeKey.self] = newValue }
+    }
+}
+
+/// List/Icons switch and, in icon mode, the icon size slider. Applies to every pane.
+private struct ViewModeToolbarControls: View {
+    @Bindable var prefs = ViewPrefs.shared
+
+    var body: some View {
+        if prefs.viewMode == .icons {
+            HStack(spacing: 4) {
+                Button { prefs.stepThumbnailSize(by: -1) } label: { Image(systemName: "photo").font(.system(size: 9)) }
+                    .buttonStyle(.plain)
+                    .help("Smaller icons")
+                Slider(value: $prefs.thumbnailSize, in: IconGrid.thumbnailRange)
+                    .controlSize(.small)
+                    .frame(width: 90)
+                    .help("Icon size")
+                Button { prefs.stepThumbnailSize(by: 1) } label: { Image(systemName: "photo").font(.system(size: 13)) }
+                    .buttonStyle(.plain)
+                    .help("Larger icons")
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+        }
+        Picker("View", selection: $prefs.viewMode) {
+            Label("List", systemImage: "list.bullet").tag(PaneViewMode.list)
+            Label("Icons", systemImage: "square.grid.2x2").tag(PaneViewMode.icons)
+        }
+        .pickerStyle(.segmented)
+        .help("Show every pane as a list or as icons (⌘1, ⌘2)")
     }
 }

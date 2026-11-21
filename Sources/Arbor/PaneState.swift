@@ -26,17 +26,19 @@ final class PaneState {
     var isFilterVisible = false
     /// Selecting a single file opens/updates this pane's linked preview pane.
     var autoPreview = false
-    /// List rows or icon grid. The new view starts scrolled to the top.
-    var viewMode: PaneViewMode = .list { didSet { if oldValue != viewMode { scrollY = 0 } } }
-    /// Thumbnail edge length in icon mode (points), kept inside `IconGrid.thumbnailRange`.
-    var thumbnailSize: Double = IconGrid.defaultThumbnail {
-        didSet {
-            let clamped = IconGrid.clampThumbnail(thumbnailSize)
-            if clamped != thumbnailSize { thumbnailSize = clamped }
-        }
+    /// List rows or icon grid, size and large list icons: app-wide, see ViewPrefs.
+    var viewMode: PaneViewMode {
+        get { ViewPrefs.shared.viewMode }
+        set { ViewPrefs.shared.viewMode = newValue }
     }
-    /// Taller list rows showing small thumbnails.
-    var largeListIcons = false
+    var thumbnailSize: Double {
+        get { ViewPrefs.shared.thumbnailSize }
+        set { ViewPrefs.shared.thumbnailSize = newValue }
+    }
+    var largeListIcons: Bool {
+        get { ViewPrefs.shared.largeListIcons }
+        set { ViewPrefs.shared.largeListIcons = newValue }
+    }
 
     /// Row height in list mode.
     var rowHeight: CGFloat { largeListIcons ? max(Metrics.rowHeight, Metrics.largeRowHeight) : Metrics.rowHeight }

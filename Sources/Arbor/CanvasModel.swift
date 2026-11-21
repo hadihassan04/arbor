@@ -101,9 +101,7 @@ final class CanvasModel {
             guard let p = panes[pid] else { return nil }
             return .init(id: pid, state: PaneViewState(sort: p.sort, filterText: p.filterText,
                                                        isFilterVisible: p.isFilterVisible,
-                                                       autoPreview: p.autoPreview, viewMode: p.viewMode,
-                                                       thumbnailSize: p.thumbnailSize,
-                                                       largeListIcons: p.largeListIcons))
+                                                       autoPreview: p.autoPreview))
         }
         return WorkspaceSnapshot(id: id, name: name, graph: graph, panes: entries,
                                  zoom: Double(zoom), offsetX: Double(offset.width), offsetY: Double(offset.height),
@@ -142,9 +140,6 @@ final class CanvasModel {
             p.filterText = st.filterText
             p.isFilterVisible = st.isFilterVisible
             p.autoPreview = st.autoPreview
-            p.viewMode = st.viewMode
-            p.thumbnailSize = st.thumbnailSize
-            p.largeListIcons = st.largeListIcons
             panes[id] = p
         }
         zoom = min(max(CGFloat(snap.zoom), Self.zoomRange.lowerBound), Self.zoomRange.upperBound)

@@ -7,27 +7,17 @@ public struct PaneViewState: Codable, Equatable, Sendable {
     public var isFilterVisible: Bool
     /// Selecting a single file opens/updates the pane's linked preview.
     public var autoPreview: Bool
-    /// List rows or icon grid. Missing in workspaces saved before view modes existed.
-    public var viewMode: PaneViewMode
-    /// Thumbnail edge length in icon mode (points).
-    public var thumbnailSize: Double
-    /// Taller list rows with small thumbnails instead of 16 pt icons.
-    public var largeListIcons: Bool
 
     public init(sort: FileSortOrder = FileSortOrder(), filterText: String = "", isFilterVisible: Bool = false,
-                autoPreview: Bool = false, viewMode: PaneViewMode = .list,
-                thumbnailSize: Double = IconGrid.defaultThumbnail, largeListIcons: Bool = false) {
+                autoPreview: Bool = false) {
         self.sort = sort
         self.filterText = filterText
         self.isFilterVisible = isFilterVisible
         self.autoPreview = autoPreview
-        self.viewMode = viewMode
-        self.thumbnailSize = thumbnailSize
-        self.largeListIcons = largeListIcons
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sort, filterText, isFilterVisible, autoPreview, viewMode, thumbnailSize, largeListIcons
+        case sort, filterText, isFilterVisible, autoPreview
     }
 
     public init(from decoder: Decoder) throws {
@@ -36,11 +26,6 @@ public struct PaneViewState: Codable, Equatable, Sendable {
         filterText = try c.decode(String.self, forKey: .filterText)
         isFilterVisible = try c.decode(Bool.self, forKey: .isFilterVisible)
         autoPreview = try c.decodeIfPresent(Bool.self, forKey: .autoPreview) ?? false
-        // Unknown modes (from a newer version) fall back to the list.
-        viewMode = (try? c.decodeIfPresent(PaneViewMode.self, forKey: .viewMode)) ?? .list
-        thumbnailSize = IconGrid.clampThumbnail(
-            try c.decodeIfPresent(Double.self, forKey: .thumbnailSize) ?? IconGrid.defaultThumbnail)
-        largeListIcons = try c.decodeIfPresent(Bool.self, forKey: .largeListIcons) ?? false
     }
 }
 

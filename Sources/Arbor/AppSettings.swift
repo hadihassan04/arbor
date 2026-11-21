@@ -16,6 +16,10 @@ enum AppSettings {
         case rowDensity             // RowDensity.rawValue
         case lineWidth
         case branchColors
+        // Pane view (ViewPrefs)
+        case viewMode               // PaneViewMode.rawValue
+        case thumbnailSize
+        case largeListIcons
         // Index (placeholder, consumed by the index engine)
         case indexInBackground
         case indexRoots             // newline-separated paths

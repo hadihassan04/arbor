@@ -47,7 +47,7 @@ Tests/ArborCoreTests     swift-testing (83 tests)
 - [x] arbor:// URL scheme, Services "Open in Arbor", default folder viewer option
 - [x] Core engines (logic only): folder compare, duplicate finder, batch rename
 - [x] Draggable panes (with subtree; ⌥ alone), Arrange Automatically, saved offsets
-- [x] Pane views: list or icon grid per pane, Quick Look thumbnails (async, cached,
+- [x] Pane views: list or icon grid (app-wide), Quick Look thumbnails (async, cached,
       cancelled off-screen), adjustable size, saved in workspaces
 - [x] Full Disk Access: first-launch gate + welcome sheet, Settings › Privacy;
       stable code signing so grants survive rebuilds

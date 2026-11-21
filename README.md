@@ -34,15 +34,15 @@ Only the Command Line Tools are required. Notes on that setup:
 - Sidebar click replaces the canvas; ⌘-click adds another root.
 
 **Views**
-- Each pane shows its folder as a **list** or as **icons** (a grid of Quick Look
-  thumbnails for images, PDFs, videos and documents). Switch with the header button,
-  the pane's right-click menu, or ⌘1 / ⌘2 for the active pane.
-- Icon size: the slider (or the small/large buttons) in the bar under the header, or
-  Icon Size in the right-click menu (Small, Medium, Large, Extra Large). The grid
-  reflows to the pane width. In list mode, right-click › Large Icons shows small thumbnails.
+- Panes show folders as a **list** or as **icons** (a grid of Quick Look
+  thumbnails). The choice applies to every pane: use the List/Icons switch in the
+  toolbar, the View menu, or ⌘1 / ⌘2.
+- Icon size: the slider next to the switch (or View › Icon Size: Small, Medium, Large,
+  Extra Large). Grids reflow to each pane's width. In list mode, View › Large Icons in
+  List shows small thumbnails.
 - In icon mode the arrows move around the grid; → past the end of a row opens the
   selected folder, ← from the first column returns to the parent pane.
-- View mode and icon size are saved per pane in workspaces and the last session.
+- View mode and icon size are remembered across launches.
 
 **Files**
 - ⌘/⇧-click select; ↑/↓, ←/→ move between rows and panes; type to jump to a name.

@@ -2,7 +2,7 @@ import AppKit
 import ArborCore
 import SwiftUI
 
-/// Icon mode of a folder pane: a bar with sort buttons and a thumbnail size slider,
+/// Icon mode of a folder pane: a bar with sort buttons (size lives in the toolbar, see ViewPrefs),
 /// and a lazy grid of thumbnails whose column count follows the pane width.
 extension PaneView {
     // MARK: Bar
@@ -14,30 +14,12 @@ extension PaneView {
             columnButton(.size)
             columnButton(.dateModified, title: "Date")
                 .help("Sort by date modified")
-            Spacer(minLength: 4)
-            Button { stepThumbnailSize(by: -1) } label: { Image(systemName: "photo").font(.system(size: 9)) }
-                .buttonStyle(.plain)
-                .help("Smaller icons")
-            Slider(value: $pane.thumbnailSize, in: IconGrid.thumbnailRange)
-                .controlSize(.mini)
-                .frame(width: 90)
-                .help("Icon size")
-            Button { stepThumbnailSize(by: 1) } label: { Image(systemName: "photo").font(.system(size: 13)) }
-                .buttonStyle(.plain)
-                .help("Larger icons")
+            Spacer(minLength: 0)
         }
         .font(.caption)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10)
         .frame(height: Metrics.columnHeaderHeight)
-    }
-
-    /// Jumps to the next smaller/larger size preset.
-    private func stepThumbnailSize(by direction: Int) {
-        let sizes = ThumbnailSizePreset.allCases.map(\.rawValue)
-        let current = pane.thumbnailSize
-        let next = direction > 0 ? sizes.first { $0 > current + 0.5 } : sizes.last { $0 < current - 0.5 }
-        pane.thumbnailSize = next ?? (direction > 0 ? IconGrid.thumbnailRange.upperBound : IconGrid.thumbnailRange.lowerBound)
     }
 
     // MARK: Grid

@@ -63,11 +63,6 @@ struct PaneView: View {
                 .resizable().frame(width: 18, height: 18)
             Text(pane.title).font(.headline).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
-            Button { pane.viewMode = pane.viewMode == .list ? .icons : .list } label: {
-                Image(systemName: pane.viewMode == .list ? "square.grid.2x2" : "list.bullet")
-            }
-            .buttonStyle(.paneHeader)
-            .help(pane.viewMode == .list ? "View as Icons" : "View as List")
             Button { pane.isFilterVisible.toggle(); if !pane.isFilterVisible { pane.filterText = "" } } label: {
                 Image(systemName: pane.filterText.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             }
