@@ -53,7 +53,7 @@ struct CanvasView: View {
                 DispatchQueue.main.async { withAnimation(.smooth) { model.reveal(id, in: geo.size) } }
             }
         }
-        .background(Color(nsColor: .arborCanvas))
+        .arborCanvasGround()
     }
 
     private var panGesture: some Gesture {

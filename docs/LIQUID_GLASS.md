@@ -51,7 +51,7 @@ Build note: `swift build` with CLT builds against the 27 SDK, so the new APIs co
 | Transfers overlay | `TransfersOverlay.swift` | Opaque rounded card with shadow | Good fit: `glassEffect(.regular, in: RoundedRectangle(cornerRadius: 10))`. Drop the manual shadow. |
 | Quick search overlay | `Search.swift` | Opaque card, radius 12, shadow | Good fit: regular glass, drop the shadow. |
 | Full Disk Access card | `FullDiskAccess.swift` | Opaque card | Good fit, same treatment. |
-| Canvas background | `CanvasView.swift` | Flat `arborCanvas` color | Keep. The near-white and dark canvas colors were chosen on purpose. Glass needs something to refract, so check legibility of glass over it. |
+| Canvas background | `CanvasView.swift` | Flat `arborCanvas` color | **Glass** (changed from "keep"): `NSGlassEffectView` ground plus a transparent window. Panes stay opaque. Watch contrast of dots and branch lines over busy wallpapers. |
 | Scroll edges under headers | pane lists | None | Try `scrollEdgeEffectStyle(.soft, for: .top)` so rows fade under the header. |
 | Settings | `SettingsView.swift` | Standard | Free. |
 | App icon | `Resources`, `Scripts/make-icon.*` | Flat PNG icon | Separate roadmap item: Icon Composer `.icon` for the layered glass icon. Not part of this branch. |

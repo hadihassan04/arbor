@@ -126,6 +126,8 @@ struct WindowReader: NSViewRepresentable {
         DispatchQueue.main.async {
             holder.window = v.window
             guard let w = v.window else { return }
+            // Let the desktop show through the glass canvas (see arborCanvasGround).
+            if #available(macOS 26, *) { w.isOpaque = false; w.backgroundColor = .clear }
             NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
                 MainActor.assumeIsolated { AppRouter.shared.saveSession(preferring: holder.model) }
             }

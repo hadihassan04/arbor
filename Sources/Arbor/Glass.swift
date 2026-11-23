@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Liquid Glass adapter (docs/LIQUID_GLASS.md). The package still targets macOS 15, so every
@@ -26,4 +27,32 @@ private struct FloatingCard: ViewModifier {
                 .shadow(color: .black.opacity(shadow), radius: 8, y: 3)
         }
     }
+}
+
+// MARK: - Canvas ground
+
+extension View {
+    /// The canvas ground. On macOS 26+ it is a live glass surface over a see-through window,
+    /// so the desktop shows through softly behind the dots, lines and (opaque) panes. Earlier
+    /// systems keep the flat `arborCanvas` colour.
+    @ViewBuilder
+    func arborCanvasGround() -> some View {
+        if #available(macOS 26, *) {
+            background { CanvasGlass().ignoresSafeArea() }
+        } else {
+            background(Color(nsColor: .arborCanvas))
+        }
+    }
+}
+
+@available(macOS 26, *)
+private struct CanvasGlass: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSGlassEffectView {
+        let v = NSGlassEffectView()
+        v.style = .regular
+        v.cornerRadius = 0
+        return v
+    }
+
+    func updateNSView(_ nsView: NSGlassEffectView, context: Context) {}
 }
