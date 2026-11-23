@@ -32,7 +32,7 @@ private struct FloatingCard: ViewModifier {
 // MARK: - Canvas ground
 
 extension View {
-    /// The canvas ground. On macOS 26+ it is a live glass surface over a see-through window,
+    /// The canvas ground. On macOS 26+ it is a frosted, behind-window blur over a see-through window,
     /// so the desktop shows through softly behind the dots, lines and (opaque) panes. Earlier
     /// systems keep the flat `arborCanvas` colour.
     @ViewBuilder
@@ -47,12 +47,15 @@ extension View {
 
 @available(macOS 26, *)
 private struct CanvasGlass: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSGlassEffectView {
-        let v = NSGlassEffectView()
-        v.style = .regular
-        v.cornerRadius = 0
+    /// `NSGlassEffectView` only refracts content inside the window, so over a see-through
+    /// window it shows the sharp wallpaper. A behind-window material gives the frosted blur.
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .underWindowBackground
+        v.blendingMode = .behindWindow
+        v.state = .active   // keep the blur when the window is inactive
         return v
     }
 
-    func updateNSView(_ nsView: NSGlassEffectView, context: Context) {}
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
