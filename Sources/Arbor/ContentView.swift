@@ -15,7 +15,12 @@ struct ContentView: View {
         } detail: {
             VStack(spacing: 0) {
                 CanvasView(model: model, viewSize: $canvasSize)
-                    .overlay(alignment: .bottomTrailing) { TransfersOverlay().padding(12) }
+                    .overlay(alignment: .bottom) {
+                        if StatusBar.floats { StatusBar(model: model).padding(.horizontal, 12).padding(.bottom, 10) }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        TransfersOverlay().padding(12).padding(.bottom, StatusBar.floats ? 40 : 0)
+                    }
                     .overlay(alignment: .top) {
                         if !model.searchText.isEmpty {
                             SearchResultsView(model: model).padding(.top, 12)
@@ -23,8 +28,10 @@ struct ContentView: View {
                             FullDiskAccessBanner().padding(.top, 12).padding(.horizontal, 16)
                         }
                     }
-                Divider()
-                StatusBar(model: model)
+                if !StatusBar.floats {
+                    Divider()
+                    StatusBar(model: model)
+                }
             }
             .navigationTitle(model.activeTitle)
             .toolbar { toolbar }
