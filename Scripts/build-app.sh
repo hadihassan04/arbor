@@ -10,6 +10,11 @@ APP="build/Arbor.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Arbor"
+# SwiftPM stamps the binary with SDK 15.0 (its deployment target), and macOS decides between the
+# classic and the Liquid Glass look from that stamp. Re-stamp it with the real SDK version; the
+# minimum OS stays 15.0, so glass code stays behind #available(macOS 26, *).
+SDKVER="$(xcrun --show-sdk-version)"
+vtool -set-build-version macos 15.0 "$SDKVER" -replace -output "$APP/Contents/MacOS/Arbor" "$APP/Contents/MacOS/Arbor"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 # Sign with a stable identity when available so macOS privacy grants (Full Disk
