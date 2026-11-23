@@ -137,3 +137,10 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
   preview cap lowered 2 MB → 512 KB.
 - **lead** — Docs refresh: README usage (canvas, files, search, workspaces, Full Disk Access), PLAN architecture/status/known issues, previews.md (512 KB eager text layout, click-to-preview).
 - **lead** — Added ROADMAP.md (next steps, feature ideas, known issues, later); PLAN.md and README link to it.
+
+## 2026-11-23 — Liquid Glass migration (branch `liquid-glass`)
+
+- **lead** — Merged `pane-thumbnails` into `main` (fast-forward, no PRs existed) and pushed `main`. Branched `liquid-glass`.
+- **lead** — SDK check (CLT, Swift 6.4, macOS 27.2 SDK): SwiftUI `glassEffect`, `GlassEffectContainer`, `glassEffectID/Union/Transition`, `.glass` button styles, scroll-edge effects, and AppKit `NSGlassEffectView` are all present (macOS 26+). Plan in `docs/LIQUID_GLASS.md`. Decision: keep the macOS 15 target and gate glass with `#available(macOS 26, *)`.
+- **lead** — Phase 1 + 3: added `Glass.swift` with `arborFloatingCard(cornerRadius:shadow:)` (real glass on 26+, old opaque card with border and shadow before that). Applied to the transfers overlay, quick search card and Full Disk Access banner. Pane bodies deliberately stay opaque (content). Builds clean, 80 tests pass. Not yet checked visually: an automated screenshot caught another app in front, so look at the three overlays by hand.
+- **lead** — Still to do: pane header buttons and icon bar in glass containers, status bar decision, scroll-edge effects, Reduce Transparency check, macOS 15 fallback check.

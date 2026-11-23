@@ -24,9 +24,7 @@ struct TransfersOverlay: View {
             }
             .padding(10)
             .frame(width: 300)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
-            .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+            .arborFloatingCard(cornerRadius: 10, shadow: 0.15)
         }
     }
 }

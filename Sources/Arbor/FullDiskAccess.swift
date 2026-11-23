@@ -75,9 +75,7 @@ struct FullDiskAccessBanner: View {
                 }
                 .padding(12)
                 .frame(maxWidth: 720)
-                .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator))
-                .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+                .arborFloatingCard(cornerRadius: 12)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

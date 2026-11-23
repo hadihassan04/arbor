@@ -144,9 +144,7 @@ struct SearchResultsView: View {
             }
         }
         .frame(width: 560)
-        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator))
-        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+        .arborFloatingCard(cornerRadius: 12, shadow: 0.25)
         .task(id: model.searchText) { await runSearch(model.searchText) }
     }
 
