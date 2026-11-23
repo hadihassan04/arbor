@@ -4,14 +4,7 @@ import SwiftUI
 struct StatusBar: View {
     let model: CanvasModel
 
-    /// On macOS 26+ the bar floats over the canvas as a glass capsule (see ContentView).
-    static var floats: Bool { if #available(macOS 26, *) { true } else { false } }
-
     var body: some View {
-        bar.statusBarSurface()
-    }
-
-    private var bar: some View {
         HStack(spacing: 12) {
             Text(selectionText)
             Spacer()
@@ -23,6 +16,7 @@ struct StatusBar: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 12)
         .frame(height: 24)
+        .background(.bar)
     }
 
     private var selectionText: String {
@@ -39,16 +33,5 @@ struct StatusBar: View {
               let v = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
               let bytes = v.volumeAvailableCapacityForImportantUsage else { return nil }
         return Formatters.size(bytes)
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func statusBarSurface() -> some View {
-        if #available(macOS 26, *) {
-            padding(.horizontal, 6).frame(height: 30).glassEffect(.regular, in: Capsule())
-        } else {
-            background(.bar)
-        }
     }
 }

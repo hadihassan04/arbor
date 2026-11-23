@@ -22,14 +22,12 @@ struct ArborApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let services = ServicesProvider()
     private var saveTimer: Timer?
-    private let iconSwitcher = AppIconSwitcher()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Needed when launched as a bare executable (`swift run`) rather than a bundle.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         NSApp.servicesProvider = services
-        iconSwitcher.start()
         SearchController.shared.startIfEnabled()
         NSUpdateDynamicServices()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in

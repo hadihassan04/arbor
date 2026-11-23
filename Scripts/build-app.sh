@@ -17,8 +17,6 @@ SDKVER="$(xcrun --show-sdk-version)"
 vtool -set-build-version macos 15.0 "$SDKVER" -replace -output "$APP/Contents/MacOS/Arbor" "$APP/Contents/MacOS/Arbor"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
-# Light-mode Dock icon, swapped in at runtime by AppIconSwitcher.
-cp Resources/AppIcon-Daylight-1024.png "$APP/Contents/Resources/AppIcon-Daylight.png"
 # Sign with a stable identity when available so macOS privacy grants (Full Disk
 # Access, folder access) survive rebuilds; ad-hoc signatures change every build.
 # Override with ARBOR_SIGN_IDENTITY="Developer ID Application: …" or "-" for ad-hoc.
