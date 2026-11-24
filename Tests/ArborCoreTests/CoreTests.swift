@@ -108,6 +108,31 @@ private func file(_ name: String, size: Int64 = 0, dir: Bool = false, modified: 
         let f = TreeLayout(rootGap: 20).layout(g) { _ in CGSize(width: 10, height: 40) }
         #expect(f[r2]!.minY == f[r1]!.maxY + 20)
     }
+
+    @Test func childOrderAppliesAtEveryLevelAndSizesAreAskedOnce() {
+        var g = CanvasGraph()
+        let r = g.addRoot(url("/r"))
+        let a = g.openChild(url("/r/a"), from: r, pin: true)!
+        let b = g.openChild(url("/r/b"), from: r, pin: true)!
+        let a1 = g.openChild(url("/r/a/1"), from: a, pin: true)!
+        let a2 = g.openChild(url("/r/a/2"), from: a, pin: true)!
+        var sizeCalls: [PaneID: Int] = [:]
+        var orderCalls = 0
+        let f = TreeLayout(horizontalGap: 10, verticalGap: 5).layout(g, size: { id in
+            sizeCalls[id, default: 0] += 1
+            return CGSize(width: 100, height: id == a ? 300 : 50)
+        }, childOrder: { _, kids in
+            orderCalls += 1
+            return kids.reversed()
+        })
+        #expect(f.count == 5)
+        // Reversed opening order: b above a, a2 above a1.
+        #expect(f[b]!.maxY + 5 <= f[a]!.minY)
+        #expect(f[a2]!.maxY + 5 <= f[a1]!.minY)
+        #expect(f[a1]!.minX == f[a]!.maxX + 10)
+        #expect(sizeCalls.values.allSatisfy { $0 == 1 })
+        #expect(orderCalls == 2)   // only panes that have children
+    }
 }
 
 @Suite struct PaletteTests {

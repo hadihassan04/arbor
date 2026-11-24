@@ -148,3 +148,38 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
 - **lead** — Canvas ground fix (user screenshot): `NSGlassEffectView` showed the wallpaper sharp because it only refracts in-window content. Replaced with `NSVisualEffectView` (`.underWindowBackground`, `.behindWindow`, always active) for a real frosted blur. Lesson: glass for floating controls, behind-window material for the see-through ground.
 - **lead** — Toolbar/title bar looked classic (user screenshot). Cause: SwiftPM stamps the binary `sdk 15.0`, and macOS picks the classic vs Liquid Glass look from that stamp. `Scripts/build-app.sh` now re-stamps with `vtool -set-build-version macos 15.0 <SDK>` (minos stays 15.0) before signing; binary now reports `sdk 27.2`. Also committed the daylight icon and icon scripts.
 - **lead** — Reverted the floating glass status bar and runtime Dock-icon switching (`38b2093`, reverted in `4819b95`) at the user's request: it broke things. State is back to the canvas blur ground + glass overlays + SDK re-stamp. The status bar stays a normal bar and the icon stays Night until a real `.icon` is possible. Reinstalled to /Applications.
+
+## 2026-11-24 — Performance pass (branch `liquid-glass`)
+
+- **lead** — Performance pass with no behaviour change. Measured with release builds on a
+  3000-item folder with 15 open child panes (old vs new):
+  pan/zoom frame 19.5 ms → 0.06 ms, scroll-wheel event over the canvas 14.9 ms → ~0,
+  `selectedItems` 0.8 ms → 0.001 ms.
+  - `CanvasModel.frames` is cached. It was recomputed (full tree layout, plus a child sort
+    with linear row lookups) on every canvas render, i.e. every pan/zoom step, and on every
+    scroll-wheel event. The layout runs under `withObservationTracking`; any input change
+    (graph, pane rows, filter bar, view mode, icon size, custom sizes, offsets, settings,
+    preview size) drops the cache and bumps an observed `layoutRevision` so views re-render.
+  - `PaneState.index(of:)` uses a URL→row dictionary built with `visibleItems` (was a linear
+    scan, called per branch line per frame and inside the child-order sort). `selectedItems`
+    and selection pruning use it too.
+  - Folder-watcher reloads that return the same listing no longer touch `items`/`selection`,
+    so busy folders don't re-render their pane and the canvas for nothing. `syncPanes` only
+    rewrites `panes` when one actually closed (it ran on every file selection via previews).
+  - `TreeLayout` builds the child lists once and asks each pane's size once (was
+    `graph.children(of:)` scans and two size calls per pane).
+  - Status bar free space (`volumeAvailableCapacityForImportantUsage`, slow) is read off the
+    main thread, at most once a second per folder, instead of synchronously on every render.
+  - Row/header Finder icons sit in an equatable `FileIcon` view, so `NSWorkspace.icon(forFile:)`
+    only runs when the file changes, not on each selection change. Child-branch row colours
+    are looked up once per pane render instead of searching the graph per row.
+  - Smaller: `FileItem` no longer prefetches the unused `totalFileAllocatedSize`; thumbnail
+    cache keys are built once; index refreshes from FSEvents write one transaction per event
+    batch and crawl nested new folders once; the 30 s session autosave skips unchanged state.
+  - Verified: 82 tests green (2 new: layout child order/size calls, batched index refresh).
+    A throwaway harness drove a real `CanvasModel` through 27 layout changes (open/close,
+    re-sort, filter, view mode, icon size, resize, move, arrange, settings, watcher reload,
+    hidden files, previews, add root, zoom/pan) and compared the cached frames with a fresh
+    layout after each, and checked observers were notified. Mutation runs (cache never
+    cleared / revision not bumped) fail it. Release app builds and signs; not yet clicked
+    through by hand. Installed to /Applications (signature verified).

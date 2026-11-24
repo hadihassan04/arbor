@@ -21,15 +21,33 @@ public struct TreeLayout: Sendable {
     ///     in the parent so lines don't cross). Defaults to opening order.
     public func layout(
         _ graph: CanvasGraph,
-        size: (PaneID) -> CGSize,
+        size sizeOf: (PaneID) -> CGSize,
         childOrder: ((PaneID, [PaneID]) -> [PaneID])? = nil
     ) -> [PaneID: CGRect] {
         var frames: [PaneID: CGRect] = [:]
         var blockHeight: [PaneID: CGFloat] = [:]
 
+        // Children of every pane in opening order, from one pass over the graph
+        // (`graph.children(of:)` scans all panes on each call).
+        var childLists: [PaneID: [PaneID]] = [:]
+        for id in graph.order {
+            if let parent = graph[id]?.parent { childLists[parent, default: []].append(id) }
+        }
+        // Both passes need each pane's ordered children and size: work them out once.
+        var orderedKids: [PaneID: [PaneID]] = [:]
         func kids(_ id: PaneID) -> [PaneID] {
-            let c = graph.children(of: id)
-            return childOrder?(id, c) ?? c
+            if let k = orderedKids[id] { return k }
+            let c = childLists[id] ?? []
+            let k = c.isEmpty ? c : (childOrder?(id, c) ?? c)
+            orderedKids[id] = k
+            return k
+        }
+        var sizes: [PaneID: CGSize] = [:]
+        func size(_ id: PaneID) -> CGSize {
+            if let s = sizes[id] { return s }
+            let s = sizeOf(id)
+            sizes[id] = s
+            return s
         }
 
         // Pass 1: height of each subtree block (post-order).

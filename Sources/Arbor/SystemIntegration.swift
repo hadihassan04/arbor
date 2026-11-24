@@ -96,11 +96,23 @@ final class AppRouter {
 
     // MARK: Session
 
+    /// What session.json holds now, to skip the 30-second autosave when nothing changed.
+    private var savedSession: WorkspaceSnapshot?
+
     func saveSession(preferring model: CanvasModel? = nil) {
         guard AppSettings.restoreLastSession else { return }
         guard let m = model ?? frontHolder?.model else { return }
-        do { try WorkspaceStore.lastSession.save([m.snapshot(name: "Last Session")]) }
-        catch { NSLog("Arbor: could not save session: \(error)") }
+        let snap = m.snapshot(name: "Last Session")
+        if var saved = savedSession {
+            // Every snapshot gets a fresh id and date; compare the rest.
+            saved.id = snap.id
+            saved.date = snap.date
+            if saved == snap { return }
+        }
+        do {
+            try WorkspaceStore.lastSession.save([snap])
+            savedSession = snap
+        } catch { NSLog("Arbor: could not save session: \(error)") }
     }
 }
 

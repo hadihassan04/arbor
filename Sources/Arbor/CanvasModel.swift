@@ -218,7 +218,11 @@ final class CanvasModel {
     }
 
     private func syncPanes() {
-        panes = panes.filter { graph[$0.key] != nil }
+        // Only reassign when a pane actually went away: every write to `panes` re-renders
+        // the canvas, and this runs on each selection change that updates a preview.
+        if panes.keys.contains(where: { graph[$0] == nil }) {
+            panes = panes.filter { graph[$0.key] != nil }
+        }
         let gone = previews.keys.filter { graph[$0] == nil }
         guard !gone.isEmpty else { return }
         for id in gone { previews[id]?.teardown(); previews[id] = nil }
@@ -362,7 +366,6 @@ final class CanvasModel {
         return CGSize(width: w, height: h + Metrics.headerHeight + 1)
     }
 
-    /// Pane frames in canvas coordinates (before zoom/offset).
     // MARK: Manual arrangement
 
     /// Per-pane offset from the automatic layout. A pane's frame is shifted by its own
@@ -423,7 +426,42 @@ final class CanvasModel {
         showAll(in: viewSize)
     }
 
+    /// Pane frames in canvas coordinates (before zoom/offset).
+    ///
+    /// Cached: the canvas body, the scroll-wheel monitor and reveal/fit all ask for frames,
+    /// and the canvas body runs on every pan and zoom step. The layout is computed under
+    /// observation tracking, so a change to anything it read (graph, pane contents, view
+    /// mode, sizes, offsets, settings) drops the cache and bumps `layoutRevision`, which
+    /// re-renders the views that use frames.
     var frames: [PaneID: CGRect] {
+        _ = layoutRevision
+        if let cachedFrames { return cachedFrames }
+        let f = withObservationTracking {
+            computeFrames()
+        } onChange: { [weak self] in
+            // Called synchronously before the input changes, on the mutating thread
+            // (always main: every input lives on a main-actor object).
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.invalidateFrames() }
+            } else {
+                DispatchQueue.main.async { self?.invalidateFrames() }
+            }
+        }
+        cachedFrames = f
+        return f
+    }
+
+    @ObservationIgnored private var cachedFrames: [PaneID: CGRect]?
+    /// Bumped whenever the cached frames are dropped; reading `frames` observes it.
+    private var layoutRevision = 0
+
+    private func invalidateFrames() {
+        guard cachedFrames != nil else { return }
+        cachedFrames = nil
+        layoutRevision &+= 1
+    }
+
+    private func computeFrames() -> [PaneID: CGRect] {
         var f = automaticFrames
         guard !manualOffsets.isEmpty else { return f }
         for (id, rect) in f {
@@ -490,10 +528,25 @@ final class CanvasModel {
 
     func color(of pane: PaneID) -> Color { branchColor(graph[pane]?.branch ?? 0) }
 
-    /// Colour of the branch opened from `item`'s row in `pane`, if any.
-    func childBranchColor(for item: FileItem, in pane: PaneID) -> Color? {
-        guard let child = graph.child(of: pane, showing: item.url), let node = graph[child] else { return nil }
-        return branchColor(node.branch)
+    /// Colours of the branches opened from rows of `pane`, keyed by the row's standardized
+    /// URL. Built once per pane render instead of searching the graph for every row.
+    func childBranchColors(of pane: PaneID) -> ChildBranchColors {
+        var colors: [URL: Color] = [:]
+        for child in graph.children(of: pane) {
+            guard let node = graph[child] else { continue }
+            let key = node.url.standardizedFileURL
+            // Same pane `graph.child(of:showing:)` would find: the first one opened.
+            if colors[key] == nil { colors[key] = branchColor(node.branch) }
+        }
+        return ChildBranchColors(colors: colors)
+    }
+
+    struct ChildBranchColors {
+        let colors: [URL: Color]
+        /// Colour of the branch opened from `item`'s row, if any.
+        func callAsFunction(_ item: FileItem) -> Color? {
+            colors.isEmpty ? nil : colors[item.url.standardizedFileURL]
+        }
     }
 
     // MARK: Zoom & pan

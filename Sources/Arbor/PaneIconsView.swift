@@ -27,6 +27,7 @@ extension PaneView {
     var iconGrid: some View {
         GeometryReader { geo in
             let grid = IconGrid(width: geo.size.width, thumbnail: pane.thumbnailSize)
+            let branches = model.childBranchColors(of: pane.id)
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     LazyVGrid(
@@ -35,7 +36,7 @@ extension PaneView {
                         spacing: IconGrid.spacing
                     ) {
                         ForEach(pane.visibleItems) { item in
-                            iconCell(item, grid: grid).id(item.url)
+                            iconCell(item, grid: grid, branch: branches(item)).id(item.url)
                         }
                     }
                     .padding(IconGrid.padding)
@@ -51,9 +52,8 @@ extension PaneView {
         }
     }
 
-    private func iconCell(_ item: FileItem, grid: IconGrid) -> some View {
+    private func iconCell(_ item: FileItem, grid: IconGrid, branch: Color?) -> some View {
         let selected = pane.selection.contains(item.url)
-        let branch = model.childBranchColor(for: item, in: pane.id)
         return VStack(spacing: 3) {
             FileThumbnail(item: item, size: grid.thumbnail)
                 .padding(IconGrid.thumbnailInset)

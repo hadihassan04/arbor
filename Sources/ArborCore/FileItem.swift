@@ -48,20 +48,22 @@ public struct FileItem: Identifiable, Hashable, Sendable {
 }
 
 extension FileItem {
+    /// Prefetched by `DirectoryLoader` for every entry, so list only what `init(url:)` reads.
     static let resourceKeys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey,
-        .fileSizeKey, .totalFileAllocatedSizeKey,
+        .fileSizeKey,
         .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey,
     ]
+    private static let resourceKeySet = Set(resourceKeys)
 
     /// Reads metadata for a URL. Missing values stay `nil`.
     public init(url: URL) throws {
-        let v = try url.resourceValues(forKeys: Set(Self.resourceKeys))
+        let v = try url.resourceValues(forKeys: Self.resourceKeySet)
         let isLink = v.isSymbolicLink ?? false
         // For symlinks, describe the target (folder-ness, package-ness, size)
         // but keep the link's own url, name and dates.
         var t = v
-        if isLink, let r = try? url.resolvingSymlinksInPath().resourceValues(forKeys: Set(Self.resourceKeys)) {
+        if isLink, let r = try? url.resolvingSymlinksInPath().resourceValues(forKeys: Self.resourceKeySet) {
             t = r
         }
         let isDir = t.isDirectory ?? false

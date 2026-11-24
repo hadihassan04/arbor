@@ -135,8 +135,13 @@ public actor Indexer {
 
     /// Re-stats changed paths: updates rows that exist, deletes rows that vanished,
     /// and crawls newly appeared folders. Paths outside the crawled roots are ignored.
+    /// All updates of one event batch are written in a single transaction (a branch
+    /// switch or an unpacked archive reports thousands of paths at once).
     public func refresh(paths: Set<URL>) async {
         let keys = Set(IndexEntry.resourceKeys)
+        let gen = Int64(Date().timeIntervalSince1970 * 1000)
+        var updates: [IndexEntry] = []
+        var newFolders: [URL] = []
         for url in paths {
             let p = url.path
             guard let root = roots.first(where: { p.hasPrefix($0 == "/" ? "/" : $0 + "/") }) else { continue }
@@ -153,12 +158,18 @@ public actor Indexer {
             var dev = stat()
             let volume: Int64 = stat(p, &dev) == 0 ? Int64(dev.st_dev) : 0
             let entry = IndexEntry(url: url, values: v, volume: volume)
-            let gen = Int64(Date().timeIntervalSince1970 * 1000)
-            try? await store.upsert([entry], generation: gen)
-            if entry.isDirectory && !entry.isPackage && !known {
-                if await Self.crawlTree(url, generation: gen, store: store, options: options) {
-                    _ = try? await store.removeStale(under: p, generation: gen)
-                }
+            updates.append(entry)
+            if entry.isDirectory && !entry.isPackage && !known { newFolders.append(url) }
+        }
+        try? await store.upsert(updates, generation: gen)
+        // Crawl each new folder once: one inside another new folder is covered by that crawl.
+        var crawled: [String] = []
+        for url in newFolders.sorted(by: { $0.path.count < $1.path.count }) {
+            let p = url.path
+            if crawled.contains(where: { p.hasPrefix($0 == "/" ? "/" : $0 + "/") }) { continue }
+            crawled.append(p)
+            if await Self.crawlTree(url, generation: gen, store: store, options: options) {
+                _ = try? await store.removeStale(under: p, generation: gen)
             }
         }
     }

@@ -10,19 +10,18 @@ struct ThumbnailKey: Hashable, Sendable {
     /// Requested edge length in pixels, rounded up to a bucket so a size slider
     /// doesn't create a new thumbnail for every point.
     let pixels: Int
+    /// NSCache key, built once (views look the thumbnail up on every render).
+    fileprivate let cacheKey: String
 
     init(url: URL, modified: Date?, points: CGFloat, scale: CGFloat) {
         self.url = url
         self.modified = modified
         let px = max(16, points * max(scale, 1))
         pixels = Int((px / Self.bucket).rounded(.up) * Self.bucket)
+        cacheKey = "\(url.path)|\(modified?.timeIntervalSinceReferenceDate ?? 0)|\(pixels)"
     }
 
     private static let bucket: CGFloat = 64
-
-    fileprivate var cacheKey: NSString {
-        "\(url.path)|\(modified?.timeIntervalSinceReferenceDate ?? 0)|\(pixels)" as NSString
-    }
 }
 
 /// Generates file thumbnails with Quick Look, off the main thread, and caches them in
@@ -47,7 +46,7 @@ final class ThumbnailCache {
 
     /// A finished lookup: `.some(nil)` means "no thumbnail, use the icon".
     func cached(_ key: ThumbnailKey) -> NSImage?? {
-        cache.object(forKey: key.cacheKey).map { $0.image }
+        cache.object(forKey: key.cacheKey as NSString).map { $0.image }
     }
 
     /// The thumbnail for `key`, generating it if needed. Returns nil when Quick Look
@@ -58,7 +57,7 @@ final class ThumbnailCache {
         // A cancelled request comes back empty; don't remember that as "no thumbnail".
         if image == nil && Task.isCancelled { return nil }
         let cost = image.map { $0.bytesPerRow * $0.height } ?? 64
-        cache.setObject(Entry(image.map { NSImage(cgImage: $0, size: .zero) }), forKey: key.cacheKey, cost: cost)
+        cache.setObject(Entry(image.map { NSImage(cgImage: $0, size: .zero) }), forKey: key.cacheKey as NSString, cost: cost)
         return cached(key) ?? nil
     }
 

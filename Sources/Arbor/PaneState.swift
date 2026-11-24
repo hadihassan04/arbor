@@ -44,6 +44,9 @@ final class PaneState {
     var rowHeight: CGFloat { largeListIcons ? max(Metrics.rowHeight, Metrics.largeRowHeight) : Metrics.rowHeight }
 
     private(set) var visibleItems: [FileItem] = []
+    /// Position of each visible item, rebuilt with `visibleItems`. Makes `index(of:)` O(1):
+    /// it runs for every branch line on every frame and inside the child-ordering sort.
+    private var visibleIndex: [URL: Int] = [:]
 
     /// Keeps the listing in sync with the disk. Released (and its fd closed) with the pane.
     @ObservationIgnored private var watcher: FolderWatcher?
@@ -84,27 +87,42 @@ final class PaneState {
             do {
                 let loaded = try await DirectoryLoader.load(target, showHidden: hidden)
                 guard target == self.url else { return }
-                self.items = loaded
-                self.error = nil
+                self.apply(loaded, error: nil)
             } catch {
                 guard target == self.url else { return }
-                self.items = []
-                self.error = error.localizedDescription
+                self.apply([], error: error.localizedDescription)
             }
-            self.isLoading = false
-            self.recompute()
         }
     }
 
+    /// Stores a finished load. The folder watcher reloads on every change in the folder, and
+    /// most reloads return the same listing: skipping those keeps the pane, its branch
+    /// lines and the canvas layout from re-rendering for nothing.
+    private func apply(_ loaded: [FileItem], error newError: String?) {
+        let changed = loaded != items
+        if changed { items = loaded }
+        if error != newError { error = newError }
+        isLoading = false
+        if changed { recompute() }
+    }
+
     func index(of url: URL) -> Int? {
-        visibleItems.firstIndex { $0.url == url }
+        visibleIndex[url]
     }
 
     private func recompute() {
         let q = FilterQuery(filterText)
         let filtered = q.isEmpty ? items : items.filter(q.matches)
-        visibleItems = sort.sorted(filtered)
-        selection.formIntersection(Set(visibleItems.map(\.url)))
+        let sorted = sort.sorted(filtered)
+        var index = [URL: Int](minimumCapacity: sorted.count)
+        for (i, item) in sorted.enumerated() where index[item.url] == nil { index[item.url] = i }
+        visibleItems = sorted
+        visibleIndex = index
+        // Drop selected items that are no longer visible (only touch `selection` if any are).
+        if !selection.isEmpty {
+            let kept = selection.filter { index[$0] != nil }
+            if kept.count != selection.count { selection = kept }
+        }
     }
 
     // MARK: Selection
@@ -181,9 +199,11 @@ final class PaneState {
         if let i { select(index: i, extend: false) }
     }
 
+    /// Indices of the selected visible items, ascending.
     private var selectedIndices: [Int] {
-        visibleItems.indices.filter { selection.contains(visibleItems[$0].url) }
+        selection.compactMap { visibleIndex[$0] }.sorted()
     }
 
-    var selectedItems: [FileItem] { visibleItems.filter { selection.contains($0.url) } }
+    /// Selected visible items, in list order.
+    var selectedItems: [FileItem] { selectedIndices.map { visibleItems[$0] } }
 }

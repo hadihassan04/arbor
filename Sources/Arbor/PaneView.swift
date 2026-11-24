@@ -59,8 +59,7 @@ struct PaneView: View {
                     .help("Enclosing folder")
             }
             Spacer(minLength: 0)
-            Image(nsImage: NSWorkspace.shared.icon(forFile: pane.url.path))
-                .resizable().frame(width: 18, height: 18)
+            FileIcon(url: pane.url, size: 18)
             Text(pane.title).font(.headline).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
             Button { pane.isFilterVisible.toggle(); if !pane.isFilterVisible { pane.filterText = "" } } label: {
@@ -129,11 +128,15 @@ struct PaneView: View {
     }
 
     private var rows: some View {
-        ScrollViewReader { proxy in
+        // Read once per render, not once per row.
+        let branches = model.childBranchColors(of: pane.id)
+        let rowHeight = pane.rowHeight
+        let largeIcons = pane.largeListIcons
+        return ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(pane.visibleItems) { item in
-                        row(item).id(item.url)
+                        row(item, branch: branches(item), height: rowHeight, largeIcons: largeIcons).id(item.url)
                     }
                 }
                 .padding(.bottom, 4)
@@ -149,16 +152,14 @@ struct PaneView: View {
         }
     }
 
-    private func row(_ item: FileItem) -> some View {
+    private func row(_ item: FileItem, branch: Color?, height: CGFloat, largeIcons: Bool) -> some View {
         let selected = pane.selection.contains(item.url)
-        let branch = model.childBranchColor(for: item, in: pane.id)
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
-                if pane.largeListIcons {
+                if largeIcons {
                     FileThumbnail(item: item, size: Metrics.largeRowHeight - 6)
                 } else {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
-                        .resizable().frame(width: 16, height: 16)
+                    FileIcon(url: item.url, modified: item.dateModified, size: 16)
                 }
                 if pane.renaming == item.url {
                     renameField(item).textFieldStyle(.plain)
@@ -182,7 +183,7 @@ struct PaneView: View {
         .font(.system(size: 12))
         .monospacedDigit()
         .padding(.horizontal, 10)
-        .frame(height: pane.rowHeight)
+        .frame(height: height)
         .background {
             if dropRow == item.url {
                 RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2)
@@ -272,6 +273,30 @@ struct PaneView: View {
             pane.anchor = newURL
             pane.cursor = newURL
             pane.reload()
+        }
+    }
+}
+
+/// A file's Finder icon. Only asks NSWorkspace again when the file (or its modification
+/// date) changes, not each time the row around it re-renders (selection, focus, drop
+/// highlight): `icon(forFile:)` touches the disk and Launch Services.
+struct FileIcon: View {
+    let url: URL
+    var modified: Date? = nil
+    let size: CGFloat
+
+    var body: some View {
+        Icon(url: url, modified: modified, size: size).equatable()
+    }
+
+    private struct Icon: View, Equatable {
+        let url: URL
+        let modified: Date?
+        let size: CGFloat
+
+        var body: some View {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                .resizable().frame(width: size, height: size)
         }
     }
 }

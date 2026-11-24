@@ -135,6 +135,27 @@ private func names(_ items: [FileItem]) -> [String] { items.map(\.name) }
         #expect(stats.roots[0].entryCount == stats.entryCount)
     }
 
+    @Test func refreshBatchUpdatesAddsNestedFoldersAndRemoves() async throws {
+        let fx = try Fixture(); defer { fx.cleanup() }
+        let (store, indexer) = try await fx.makeIndex()
+        try fx.write("fresh/inner/deep.txt", size: 4)
+        try fx.write("fresh/top.txt", size: 4)
+        try fx.write("docs/notes.txt", size: 999)
+        try FileManager.default.removeItem(at: fx.root.appendingPathComponent("src/main.swift"))
+        let u = { fx.root.appendingPathComponent($0) }
+        // One event batch, as FSEvents reports it: new folders at two levels, a changed
+        // file, a deleted file and an excluded path.
+        await indexer.refresh(paths: [u("fresh"), u("fresh/inner"), u("fresh/top.txt"),
+                                      u("docs/notes.txt"), u("src/main.swift"), u("node_modules/x/index.js")])
+        #expect(names(try await store.search("deep.txt")) == ["deep.txt"])
+        #expect(names(try await store.search("top.txt")) == ["top.txt"])
+        #expect(Set(names(try await store.search("/folder fresh"))) == ["fresh"])
+        #expect(names(try await store.search("inner")) == ["inner"])
+        #expect(try await store.search("notes.txt").first?.size == 999)
+        #expect(try await store.search("main.swift").isEmpty)
+        #expect(try await store.search("index.js").isEmpty)
+    }
+
     @Test func progressAndCancellation() async throws {
         let fx = try Fixture(); defer { fx.cleanup() }
         let store = try IndexStore(path: fx.dbPath)
