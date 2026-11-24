@@ -233,10 +233,12 @@ struct PaneView: View {
         takeKeyFocus()
         let command = flags.contains(.command), shift = flags.contains(.shift)
         pane.click(item, command: command, shift: shift)
-        // Plain click opens a folder as a new pane next to its siblings;
-        // ⌥-click replaces the unpinned siblings. ⌘/⇧-click only select.
+        // Plain click opens a folder as a new pane next to its siblings and ⌥-click
+        // replaces the unpinned siblings (swapped by the "Clicking a folder" setting).
+        // ⌘/⇧-click only select.
         if item.isFolder, !command, !shift {
-            model.openFolder(item, from: pane.id, pin: !flags.contains(.option))
+            let replace = AppSettings.folderClickReplaces != flags.contains(.option)
+            model.openFolder(item, from: pane.id, pin: !replace)
         }
     }
 

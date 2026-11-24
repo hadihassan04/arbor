@@ -5,6 +5,11 @@ import SwiftUI
 struct ArborApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
+    init() {
+        // Before any window or model reads settings.
+        AppSettings.migrate()
+    }
+
     var body: some Scene {
         WindowGroup("Arbor", id: "main") {
             ContentView()

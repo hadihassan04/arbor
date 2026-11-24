@@ -21,6 +21,7 @@ enum Metrics {
     /// Branch connector stroke width (CanvasView should use this instead of a literal).
     static var lineWidth: CGFloat { CGFloat(AppSettings.double(.lineWidth, default: 2.5)) }
     static var branchColorsEnabled: Bool { AppSettings.bool(.branchColors, default: true) }
+    static var showBranchLines: Bool { AppSettings.bool(.showBranchLines, default: true) }
     /// Default size of a preview pane (canvas points).
     static let previewSize = CGSize(width: 560, height: 640)
     /// Images fit their aspect ratio inside this content box (below the header).

@@ -183,3 +183,30 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
     layout after each, and checked observers were notified. Mutation runs (cache never
     cleared / revision not bumped) fail it. Release app builds and signs; not yet clicked
     through by hand. Installed to /Applications (signature verified).
+
+## 2026-11-24 — Settings redesign, sidebar states, responsiveness (branch `main`)
+
+- **lead** — Added `PRODUCT.md` (users: power users and developers, but simple enough for
+  everyday Finder users; principles incl. "every setting changes something you can see").
+- **lead** — Settings redesigned (General, Appearance, Search, Privacy):
+  - Startup was contradictory: "Start folder: Last session" and "Restore last session" overlapped
+    and restore silently won. Now "When Arbor opens: Reopen my last session / Start with a fresh
+    canvas" plus "Fresh canvases start in: Home / Another folder" (also used by New Workspace).
+    `AppSettings.migrate()` moves old `startMode = lastSession` users to restore = on.
+  - New: "Clicking a folder" (new pane vs replace siblings; ⌥ does the other) and
+    "Show lines between panes". Folders-from-other-apps settings grouped in one section.
+  - Appearance: live preview of a pane, its child and the branch line, drawn with the real pane
+    metrics at 50 % zoom; view mode, icon size and large list icons (were missing) are here too.
+  - Search: the toggle showed off while indexing was on (UI default false vs app default true) and
+    claimed indexing was "built separately". Now live status, Rebuild, add/remove folders apply
+    immediately (`SearchController.stop/restart/rebuild`), what is skipped, search tips.
+  - Checked by rendering every tab off-screen in light and dark (scratch harness, no windows shown).
+- **lead** — Sidebar: rows are buttons with hover, press and "showing now" states (the place the
+  active pane's root is showing is tinted), close buttons appear on hover, plain-language tooltips.
+- **lead** — Responsiveness: the toolbar zoom label read `model.zoom` in `ContentView`, so every zoom
+  step re-rendered the whole window (split view, toolbar, sidebar), and the sidebar rebuilt
+  Favorites/Locations from disk on each re-render. Zoom label is its own view; sidebar sources live
+  in `SidebarStore`, refreshed on mount/unmount only.
+- **lead** — Toolchain note: Xcode was installed and selected but its licence isn't accepted, so
+  `swift` fails until `sudo xcodebuild -license` is run. Builds here used
+  `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. 82 tests green, installed to /Applications.

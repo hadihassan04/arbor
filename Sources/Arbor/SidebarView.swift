@@ -1,4 +1,6 @@
 import AppKit
+import ArborCore
+import Observation
 import SwiftUI
 
 struct SidebarLocation: Identifiable, Hashable {
@@ -51,71 +53,92 @@ enum SidebarSources {
     }
 }
 
+/// Favorites and Locations, read once and refreshed when a volume mounts or unmounts.
+/// (Building them touches the disk, so it must not happen on every sidebar render.)
+@MainActor @Observable
+final class SidebarStore {
+    static let shared = SidebarStore()
+
+    private(set) var favorites = SidebarSources.favorites()
+    private(set) var locations = SidebarSources.locations()
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { SidebarStore.shared.locations = SidebarSources.locations() }
+            })
+        }
+    }
+}
+
 struct SidebarView: View {
     let model: CanvasModel
     private let library = WorkspaceLibrary.shared
-    @ViewState private var favorites = SidebarSources.favorites()
-    @ViewState private var locations = SidebarSources.locations()
+    private let store = SidebarStore.shared
 
     var body: some View {
+        let activeRootURL = activeRoot.flatMap { model.graph[$0]?.url.standardizedFileURL }
         List {
             Section("Workspaces") {
                 ForEach(library.items) { ws in
-                    Label(ws.name, systemImage: "square.stack.3d.up")
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.restore(ws) }
-                        .help("Restore \(ws.name)")
-                        .contextMenu {
-                            Button("Restore") { model.restore(ws) }
-                            Button("Rename…") {
-                                if let n = promptForName(title: "Rename Workspace", message: "", initial: ws.name, confirm: "Rename") {
-                                    library.rename(ws.id, to: n)
-                                }
+                    SidebarRow(title: ws.name, symbol: "square.stack.3d.up",
+                               isCurrent: model.workspaceName == ws.name) {
+                        model.restore(ws)
+                    }
+                    .help("Restore the canvas saved as \u{201C}\(ws.name)\u{201D}")
+                    .contextMenu {
+                        Button("Restore") { model.restore(ws) }
+                        Button("Rename…") {
+                            if let n = promptForName(title: "Rename Workspace", message: "", initial: ws.name, confirm: "Rename") {
+                                library.rename(ws.id, to: n)
                             }
-                            Button("Replace with Current Canvas") {
-                                var snap = model.snapshot(name: ws.name, id: ws.id)
-                                snap.date = Date()
-                                library.delete(ws.id)
-                                library.add(snap)
-                            }
-                            Divider()
-                            Button("Delete", role: .destructive) { library.delete(ws.id) }
                         }
+                        Button("Replace with Current Canvas") {
+                            var snap = model.snapshot(name: ws.name, id: ws.id)
+                            snap.date = Date()
+                            library.delete(ws.id)
+                            library.add(snap)
+                        }
+                        Divider()
+                        Button("Delete", role: .destructive) { library.delete(ws.id) }
+                    }
                 }
-                Button { saveCurrent() } label: { Label("Save Current Workspace…", systemImage: "square.and.arrow.down") }
-                    .buttonStyle(.borderless)
-                Button { model.newWorkspace() } label: { Label("New Workspace", systemImage: "plus.square") }
-                    .buttonStyle(.borderless)
+                SidebarRow(title: "Save Workspace…", symbol: "square.and.arrow.down", secondary: true) {
+                    saveCurrent()
+                }
+                .help("Save the panes on the canvas so you can come back to them")
+                SidebarRow(title: "New Workspace", symbol: "plus.square", secondary: true) {
+                    model.newWorkspace()
+                }
+                .help("Start a fresh canvas")
             }
             Section("Open") {
                 ForEach(model.graph.roots, id: \.self) { root in
                     if let pane = model.panes[root] {
-                        HStack {
-                            Label(pane.title, systemImage: "folder")
-                            Spacer()
-                            Button { model.close(root) } label: { Image(systemName: "xmark") }
-                                .buttonStyle(.borderless)
-                                .help("Close this root and its branches")
+                        SidebarRow(title: pane.title, symbol: "folder", isCurrent: root == activeRoot,
+                                   onClose: { model.close(root) }) {
+                            model.activePane = root
                         }
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.activePane = root }
+                        .help(pane.url.path)
                     }
                 }
             }
             Section("Favorites") {
-                ForEach(favorites) { row($0) }
+                ForEach(store.favorites) { row($0, current: activeRootURL) }
             }
             Section("Locations") {
-                ForEach(locations) { row($0) }
+                ForEach(store.locations) { row($0, current: activeRootURL) }
             }
         }
         .listStyle(.sidebar)
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
-            locations = SidebarSources.locations()
-        }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
-            locations = SidebarSources.locations()
-        }
+    }
+
+    /// The root of the branch the active pane belongs to.
+    private var activeRoot: PaneID? {
+        guard let id = model.activePane else { return nil }
+        return model.graph.ancestors(of: id).first ?? id
     }
 
     private func saveCurrent() {
@@ -125,17 +148,96 @@ struct SidebarView: View {
         model.workspaceName = name
     }
 
-    private func row(_ loc: SidebarLocation) -> some View {
-        Label(loc.title, systemImage: loc.symbol)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                let add = NSEvent.modifierFlags.contains(.command)
-                model.openRoot(loc.url, replacing: !add)
-            }
-            .help(add: loc.url.path)
+    private func row(_ loc: SidebarLocation, current: URL?) -> some View {
+        SidebarRow(title: loc.title, symbol: loc.symbol, isCurrent: current == loc.url.standardizedFileURL) {
+            let add = NSEvent.modifierFlags.contains(.command)
+            model.openRoot(loc.url, replacing: !add)
+        }
+        .help("\(loc.url.path)\nClick to show it on the canvas. \u{2318}-click to add it next to what\u{2019}s open.")
     }
 }
 
-private extension View {
-    func help(add text: String) -> some View { help(Text(text)) }
+/// One sidebar row: icon and title with hover, press and "showing now" states, and an
+/// optional close button that appears on hover.
+struct SidebarRow: View {
+    let title: String
+    let symbol: String
+    var isCurrent = false
+    /// Commands (Save…, New) rather than places: drawn in the secondary colour.
+    var secondary = false
+    var onClose: (() -> Void)? = nil
+    let action: () -> Void
+
+    @ViewState private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .foregroundStyle(secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                    .frame(width: 18)
+                Text(title)
+                    .foregroundStyle(secondary ? .secondary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(secondary ? .tail : .middle)
+                Spacer(minLength: 4)
+                if let onClose, hovered || isCurrent {
+                    SidebarCloseButton(action: onClose)
+                        .transition(.opacity)
+                }
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SidebarRowStyle(isCurrent: isCurrent, hovered: hovered))
+        .onHover { h in
+            withAnimation(h ? .easeOut(duration: 0.1) : .easeOut(duration: 0.22)) { hovered = h }
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+    }
+}
+
+/// Fill behind a sidebar row: tinted when it is the place shown now, a light wash on
+/// hover, a deeper one while pressed (press darkens at once, release fades).
+struct SidebarRowStyle: ButtonStyle {
+    let isCurrent: Bool
+    let hovered: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Self.fill(current: isCurrent, hovered: hovered, pressed: configuration.isPressed))
+            }
+            .animation(configuration.isPressed ? nil : .easeOut(duration: 0.18), value: configuration.isPressed)
+    }
+
+    static func fill(current: Bool, hovered: Bool, pressed: Bool) -> Color {
+        if current { return Color.accentColor.opacity(pressed ? 0.30 : hovered ? 0.24 : 0.18) }
+        if pressed { return Color.primary.opacity(0.13) }
+        if hovered { return Color.primary.opacity(0.065) }
+        return .clear
+    }
+}
+
+/// Small close button with its own hover circle.
+private struct SidebarCloseButton: View {
+    let action: () -> Void
+    @ViewState private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(hovered ? .primary : .secondary)
+                .frame(width: 16, height: 16)
+                .background(Circle().fill(Color.primary.opacity(hovered ? 0.12 : 0)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hovered = h } }
+        .help("Close this folder and the panes opened from it")
+        .accessibilityLabel("Close")
+    }
 }

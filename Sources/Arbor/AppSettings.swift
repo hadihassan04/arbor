@@ -6,11 +6,13 @@ import Foundation
 enum AppSettings {
     enum Key: String {
         // General
-        case startMode              // StartMode.rawValue
+        case startMode              // StartMode.rawValue: where fresh canvases start
         case startPath              // custom start folder
         case showHiddenByDefault
-        case restoreLastSession
+        case restoreLastSession     // reopen (and keep saving) the last session at launch
         case openInFinderInstead
+        case folderClickReplaces    // plain click on a folder replaces the pane's other branches
+        case showBranchLines
         // Appearance
         case paneWidth
         case rowDensity             // RowDensity.rawValue
@@ -39,6 +41,18 @@ enum AppSettings {
 
     static var restoreLastSession: Bool { bool(.restoreLastSession, default: true) }
     static var openInFinderInstead: Bool { bool(.openInFinderInstead, default: false) }
+    static var folderClickReplaces: Bool { bool(.folderClickReplaces, default: false) }
+    static var indexInBackground: Bool { bool(.indexInBackground, default: true) }
+
+    /// One-time moves of settings from older versions. Run at launch, before anything reads them.
+    static func migrate() {
+        let d = UserDefaults.standard
+        // "Start folder: Last session" became "When Arbor opens: Reopen last session".
+        if d.string(forKey: Key.startMode.rawValue) == "lastSession" {
+            d.set(true, forKey: Key.restoreLastSession.rawValue)
+            d.set(StartMode.home.rawValue, forKey: Key.startMode.rawValue)
+        }
+    }
 
     static var indexRoots: [String] {
         string(.indexRoots, default: "").split(separator: "\n").map(String.init)
@@ -57,14 +71,14 @@ enum AppSettings {
     }
 }
 
+/// Where a fresh canvas starts (launch without session restore, New Workspace).
 enum StartMode: String, CaseIterable, Identifiable {
-    case home, lastSession, custom
+    case home, custom
     var id: String { rawValue }
     var title: String {
         switch self {
         case .home: "Home folder"
-        case .lastSession: "Last session"
-        case .custom: "Custom folder"
+        case .custom: "Another folder"
         }
     }
 }

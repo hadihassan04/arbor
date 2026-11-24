@@ -30,9 +30,7 @@ final class AppRouter {
     /// The first window restores the last session (if enabled); later windows start fresh.
     func makeInitialModel() -> CanvasModel {
         defer { sessionRestored = true }
-        let mode = StartMode(rawValue: AppSettings.string(.startMode, default: StartMode.home.rawValue)) ?? .home
-        let wantsSession = AppSettings.restoreLastSession || mode == .lastSession
-        if !sessionRestored, wantsSession, let snap = WorkspaceStore.lastSession.load().first {
+        if !sessionRestored, AppSettings.restoreLastSession, let snap = WorkspaceStore.lastSession.load().first {
             if AccessGate.shared.isOpen { return CanvasModel(snapshot: snap) }
             // The session may contain protected folders; restore it once access is decided
             // so first launch doesn't fire a consent prompt per pane.

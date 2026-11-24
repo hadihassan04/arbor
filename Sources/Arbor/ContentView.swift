@@ -56,9 +56,7 @@ struct ContentView: View {
 
             ControlGroup {
                 Button { model.zoomOut() } label: { Label("Zoom Out", systemImage: "minus") }
-                Button { model.resetZoom() } label: {
-                    Text("\(Int((model.zoom * 100).rounded())) %").monospacedDigit().frame(minWidth: 44)
-                }
+                Button { model.resetZoom() } label: { ZoomLabel(model: model) }
                 .help("Actual size")
                 Button { model.zoomIn() } label: { Label("Zoom In", systemImage: "plus") }
             }
@@ -96,6 +94,15 @@ extension FocusedValues {
     var canvasSize: CGSize? {
         get { self[CanvasSizeKey.self] }
         set { self[CanvasSizeKey.self] = newValue }
+    }
+}
+
+/// The zoom percentage. Its own view so that zooming re-renders this label only, not the
+/// whole window (split view, toolbar, sidebar) on every zoom step.
+private struct ZoomLabel: View {
+    let model: CanvasModel
+    var body: some View {
+        Text("\(Int((model.zoom * 100).rounded())) %").monospacedDigit().frame(minWidth: 44)
     }
 }
 

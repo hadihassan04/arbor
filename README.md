@@ -59,7 +59,9 @@ Only the Command Line Tools are required. Notes on that setup:
 
 **Workspaces & settings**
 - Save/restore pane arrangements from the sidebar; the last session reopens at launch.
-- Settings (⌘,): start folder, appearance, index, default folder viewer, privacy.
+- Settings (⌘,): what opens at launch, what a folder click does, the default folder viewer;
+  pane and branch-line appearance with a live preview; the search index (folders, status,
+  Rebuild, search tips); Full Disk Access.
 
 **Full Disk Access**
 - macOS asks per protected folder (Desktop, Documents, cloud drives, …) unless the

@@ -139,6 +139,7 @@ struct CanvasBackground: View {
     }
 
     private func drawLines(_ ctx: inout GraphicsContext) {
+        guard Metrics.showBranchLines else { return }
         let width = max(1.0, Metrics.lineWidth * min(zoom, 1.6))
         for c in connectors {
             let a = CGPoint(x: c.from.x * zoom + offset.width, y: c.from.y * zoom + offset.height)

@@ -35,9 +35,51 @@ final class SearchController {
     }
 
     func startIfEnabled() {
-        guard AppSettings.bool(.indexInBackground, default: true) else { return }
+        guard AppSettings.indexInBackground else { return }
         AccessGate.shared.whenOpen { [weak self] in self?.start() }
     }
+
+    /// Stops crawling and watching. The index file stays, so turning it back on is quick.
+    func stop() {
+        crawlTask?.cancel()
+        crawlTask = nil
+        if let service {
+            Task {
+                await service.stopWatching()
+                await service.indexer.cancel()
+            }
+        }
+        service = nil
+        state = .off
+    }
+
+    /// Applies changed settings (on/off, folders) right away.
+    func restart() {
+        stop()
+        startIfEnabled()
+    }
+
+    /// Throws the index away and builds it again from scratch.
+    func rebuild() {
+        let old = service
+        stop()
+        state = .indexing(scanned: 0)
+        Task { [weak self] in
+            if let old {
+                await old.stopWatching()
+                await old.indexer.cancel()
+                await old.indexer.waitUntilIdle()
+                await old.store.close()
+            }
+            let db = Self.databaseURL.path
+            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: db + suffix) }
+            guard let self else { return }
+            self.state = .off
+            self.startIfEnabled()
+        }
+    }
+
+    var isRunning: Bool { service != nil }
 
     func start() {
         guard crawlTask == nil else { return }
