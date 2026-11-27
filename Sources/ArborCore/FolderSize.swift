@@ -43,8 +43,8 @@ public enum FolderSizer {
 }
 
 /// Measured folder sizes, shared by every pane, with a policy for when to measure again.
-public struct FolderSizeCache: Sendable {
-    public struct Entry: Sendable, Equatable {
+public struct FolderSizeCache: Sendable, Codable {
+    public struct Entry: Sendable, Equatable, Codable {
         public var bytes: Int64
         /// When the walk that produced `bytes` started.
         public var measuredAt: Date
@@ -90,4 +90,19 @@ public struct FolderSizeCache: Sendable {
     }
 
     public static func coolDown(after duration: TimeInterval) -> TimeInterval { max(5, duration * 10) }
+
+    /// For sizes loaded from disk: anything may have changed while the app wasn't running, so
+    /// every entry is stale. The sizes still show at once and are re-measured in the background.
+    public mutating func markAllChanged(at date: Date = Date()) {
+        for key in entries.keys { entries[key]?.changedAt = date }
+    }
+
+    /// Keeps the `limit` most recently measured entries, so the saved cache stays small.
+    public mutating func prune(keeping limit: Int) {
+        guard entries.count > limit else { return }
+        let kept = entries.sorted { $0.value.measuredAt > $1.value.measuredAt }.prefix(limit)
+        entries = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+    }
+
+    public var count: Int { entries.count }
 }

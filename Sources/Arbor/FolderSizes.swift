@@ -7,8 +7,63 @@ import Foundation
 /// directory-level FSEvents stream over its folder; a change anywhere inside marks the
 /// affected sizes stale, and they are measured again once a cool-down passes that grows with
 /// how long their last walk took (see `FolderSizeCache.dueDate`).
+///
+/// The cache is saved to disk (a couple of seconds after the last change, and on quit), so
+/// sizes show at once after a relaunch. Saved sizes count as stale and are checked again in
+/// the background, so they update quietly instead of loading in front of you.
 @MainActor enum FolderSizeStore {
-    static var cache = FolderSizeCache()
+    static var cache = load()
+
+    private static let maxSaved = 20_000
+    private static var pendingSave: Task<Void, Never>?
+
+    private static var fileURL: URL {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Arbor", isDirectory: true)
+        return dir.appendingPathComponent("folder-sizes.json")
+    }
+
+    private static func load() -> FolderSizeCache {
+        guard let data = try? Data(contentsOf: fileURL),
+              var saved = try? JSONDecoder().decode(FolderSizeCache.self, from: data) else { return FolderSizeCache() }
+        saved.markAllChanged()
+        return saved
+    }
+
+    /// Stores a measurement and saves the cache within a few seconds. Only measurements are
+    /// saved: staleness isn't, since everything loaded from disk counts as stale anyway.
+    static func record(_ bytes: Int64, for folder: URL, measuredAt: Date, duration: TimeInterval) {
+        cache.store(bytes, for: folder, measuredAt: measuredAt, duration: duration)
+        guard pendingSave == nil else { return }
+        pendingSave = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            pendingSave = nil
+            let data = encoded()
+            let url = fileURL
+            Task.detached(priority: .utility) { write(data, to: url) }
+        }
+    }
+
+    /// Writes any pending measurements synchronously (on quit, when a background write may not get to run).
+    static func saveNow() {
+        guard let task = pendingSave else { return }
+        task.cancel()
+        pendingSave = nil
+        write(encoded(), to: fileURL)
+    }
+
+    private static func encoded() -> Data? {
+        var snapshot = cache
+        snapshot.prune(keeping: maxSaved)
+        return try? JSONEncoder().encode(snapshot)
+    }
+
+    nonisolated private static func write(_ data: Data?, to url: URL) {
+        guard let data else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
 }
 
 /// The pane's measuring task. Cancelled when the pane retargets, or when the pane is released
@@ -96,7 +151,7 @@ extension PaneState {
                     let walk = Task.detached(priority: .utility) { FolderSizer.size(of: folder) }
                     let bytes = await withTaskCancellationHandler { await walk.value } onCancel: { walk.cancel() }
                     guard let bytes, !Task.isCancelled else { break }
-                    FolderSizeStore.cache.store(bytes, for: folder, measuredAt: started, duration: Date().timeIntervalSince(started))
+                    FolderSizeStore.record(bytes, for: folder, measuredAt: started, duration: Date().timeIntervalSince(started))
                     guard let pane = self, pane.url == root else { break }
                     var sizes = pane.folderSizes
                     sizes[folder] = bytes

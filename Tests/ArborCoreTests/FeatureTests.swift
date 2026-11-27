@@ -456,3 +456,29 @@ private final class Sandbox {
         #expect(cache.entry(for: folder)?.isStale == true)
     }
 }
+
+@Suite struct FolderSizeCachePersistenceTests {
+    @Test func roundTripsAndMarksLoadedSizesStale() throws {
+        var cache = FolderSizeCache()
+        let folder = URL(fileURLWithPath: "/tmp/a")
+        let t0 = Date(timeIntervalSince1970: 1000)
+        cache.store(42, for: folder, measuredAt: t0, duration: 1)
+        var loaded = try JSONDecoder().decode(FolderSizeCache.self, from: JSONEncoder().encode(cache))
+        #expect(loaded.entry(for: folder)?.bytes == 42)
+        #expect(loaded.dueDate(for: folder) == nil)
+        loaded.markAllChanged(at: t0.addingTimeInterval(60))
+        #expect(loaded.entry(for: folder)?.bytes == 42)
+        #expect(loaded.dueDate(for: folder) == t0.addingTimeInterval(10))
+    }
+
+    @Test func pruneKeepsTheMostRecent() {
+        var cache = FolderSizeCache()
+        for i in 0..<5 {
+            cache.store(Int64(i), for: URL(fileURLWithPath: "/tmp/\(i)"), measuredAt: Date(timeIntervalSince1970: Double(i)), duration: 0)
+        }
+        cache.prune(keeping: 2)
+        #expect(cache.count == 2)
+        #expect(cache.entry(for: URL(fileURLWithPath: "/tmp/4")) != nil)
+        #expect(cache.entry(for: URL(fileURLWithPath: "/tmp/0")) == nil)
+    }
+}

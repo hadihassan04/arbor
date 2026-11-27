@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         AppRouter.shared.saveSession()
+        FolderSizeStore.saveNow()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
