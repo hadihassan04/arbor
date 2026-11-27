@@ -173,7 +173,7 @@ struct PaneView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(item.isFolder ? "--" : Formatters.size(item.size ?? 0))
+            Text(item.size.map(Formatters.size) ?? "--")
                 .frame(width: 70, alignment: .trailing)
                 .foregroundStyle(selected ? .primary : .secondary)
             Text(item.dateModified.map(Formatters.date) ?? "")
