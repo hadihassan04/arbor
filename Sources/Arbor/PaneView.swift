@@ -12,6 +12,8 @@ struct PaneView: View {
     /// Folder row currently under a drag, or the pane itself while a drag hovers its background.
     @ViewState var dropRow: URL?
     @ViewState private var paneDropTargeted = false
+    /// The pointer is over the pane: scroll bars show only then or while the pane is active.
+    @ViewState private var hovered = false
 
     var isActive: Bool { model.activePane == pane.id }
     private var accent: Color { model.color(of: pane.id) }
@@ -34,6 +36,9 @@ struct PaneView: View {
                               lineWidth: paneDropTargeted ? 4 : isActive ? 2.5 : 1.5)
         )
         .shadow(color: .black.opacity(isActive ? 0.22 : 0.12), radius: 3, y: 1)
+        // `.never` rather than `.hidden`: it also hides them with "Show scroll bars: Always".
+        .scrollIndicators(isActive || hovered ? .automatic : .never)
+        .onHover { hovered = $0 }
         .simultaneousGesture(TapGesture().onEnded { model.activePane = pane.id })
         .contextMenu { PaneMenu(model: model, pane: pane) }
         .onDrop(of: [.fileURL], delegate: FileDropDelegate(destination: pane.url) { paneDropTargeted = $0 })
