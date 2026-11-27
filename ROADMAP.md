@@ -39,7 +39,7 @@ Built but not yet exercised by hand:
 - [ ] Light/dark icon that follows the system appearance (macOS 26): needs an Icon Composer `.icon`
       with the Daylight and Night artwork (requires Xcode)
 - [x] DMG with a branded install window (`Scripts/make-dmg.sh`), universal binary
-- [x] Website and GitHub releases: `hadihassan04/arbor-site`
+- [x] Website at arbor.hadi.to (`hadihassan04/arbor-site`, private); the DMG ships with the site
 - [ ] Developer ID signing + notarisation (releases are ad-hoc signed until then)
 - [ ] GitHub Actions: build + `Scripts/test.sh` on every push
 - [ ] Make the repository public, add CONTRIBUTING.md

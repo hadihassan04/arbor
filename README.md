@@ -6,8 +6,7 @@ coloured branch line, so your browsing path stays visible as a graph.
 
 Native Swift + SwiftUI, macOS 15+. MIT licensed.
 
-Download: [latest release](https://github.com/hadihassan04/arbor-site/releases/latest) ·
-website source: [arbor-site](https://github.com/hadihassan04/arbor-site)
+Website and download: https://arbor.hadi.to (source in the private repo `hadihassan04/arbor-site`).
 
 ## Build (no Xcode needed)
 
