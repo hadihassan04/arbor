@@ -1,15 +1,29 @@
 #!/usr/bin/env bash
 # Builds Arbor.app without Xcode: swift build + hand-assembled bundle + ad-hoc signature.
-# Usage: Scripts/build-app.sh [debug|release]
+# Usage: Scripts/build-app.sh [debug|release] [--universal]
+#   --universal  builds arm64 and x86_64 separately and joins them with lipo (used for releases).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CONFIG="${1:-release}"
-swift build -c "$CONFIG" --product Arbor
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/Arbor"
+UNIVERSAL=0
+[ "${2:-}" = "--universal" ] && UNIVERSAL=1
 APP="build/Arbor.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/Arbor"
+if [ "$UNIVERSAL" = 1 ]; then
+  SLICES=()
+  for ARCH in arm64 x86_64; do
+    swift build -c "$CONFIG" --product Arbor --triple "$ARCH-apple-macosx15.0"
+    # Both triples can share one output folder, so copy each slice out before the next build.
+    OUT="build/slices/$ARCH"; mkdir -p "$OUT"
+    cp "$(swift build -c "$CONFIG" --triple "$ARCH-apple-macosx15.0" --show-bin-path)/Arbor" "$OUT/Arbor"
+    SLICES+=("$OUT/Arbor")
+  done
+  lipo -create "${SLICES[@]}" -output "$APP/Contents/MacOS/Arbor"
+else
+  swift build -c "$CONFIG" --product Arbor
+  cp "$(swift build -c "$CONFIG" --show-bin-path)/Arbor" "$APP/Contents/MacOS/Arbor"
+fi
 # SwiftPM stamps the binary with SDK 15.0 (its deployment target), and macOS decides between the
 # classic and the Liquid Glass look from that stamp. Re-stamp it with the real SDK version; the
 # minimum OS stays 15.0, so glass code stays behind #available(macOS 26, *).

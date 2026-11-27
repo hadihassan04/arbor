@@ -210,3 +210,18 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
 - **lead** — Toolchain note: Xcode was installed and selected but its licence isn't accepted, so
   `swift` fails until `sudo xcodebuild -license` is run. Builds here used
   `DEVELOPER_DIR=/Library/Developer/CommandLineTools`. 82 tests green, installed to /Applications.
+
+## 2026-11-27 — Release packaging, website (branch `main`)
+
+- **lead** — `Scripts/build-app.sh release --universal` builds arm64 and x86_64 separately (both
+  triples share one SwiftPM output folder, so each slice is copied out) and joins them with `lipo`.
+- **lead** — `Scripts/make-dmg.sh` / `make dmg`: universal build, ad-hoc signed by default (the
+  Apple Development certificate only runs on its own machines and embeds the developer's email),
+  packed with dmgbuild (LZMA, APFS) into `build/Arbor-<version>.dmg` plus a `.sha256`. The install
+  window (`Resources/dmg`) is a dotted Daylight canvas with a branch line from the app to
+  Applications, rendered from HTML with headless Chrome at 1x and 2x. It is light because Finder
+  draws icon labels black on picture backgrounds; a Night version left the labels unreadable.
+  Hidden files are parked below the window for people who show them.
+- **lead** — Website and releases live in the public repo `hadihassan04/arbor-site` (Vite + React,
+  Docker/nginx for self-hosting). v0.1.0 is published there as `Arbor.dmg`; the site links to
+  `releases/latest/download/Arbor.dmg`. Not notarized yet: the site explains Open Anyway.

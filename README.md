@@ -6,12 +6,16 @@ coloured branch line, so your browsing path stays visible as a graph.
 
 Native Swift + SwiftUI, macOS 15+. MIT licensed.
 
+Download: [latest release](https://github.com/hadihassan04/arbor-site/releases/latest) ·
+website source: [arbor-site](https://github.com/hadihassan04/arbor-site)
+
 ## Build (no Xcode needed)
 
 ```sh
 make test   # run the core test suite (swift-testing)
 make app    # build build/Arbor.app
 make run    # build and open it
+make dmg    # universal build packed into build/Arbor-<version>.dmg
 ```
 
 Only the Command Line Tools are required. Notes on that setup:

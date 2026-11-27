@@ -1,4 +1,4 @@
-.PHONY: build test app run clean
+.PHONY: build test app run dmg clean
 
 build:
 	swift build
@@ -11,6 +11,9 @@ app:
 
 run: app
 	open build/Arbor.app
+
+dmg:
+	Scripts/make-dmg.sh
 
 clean:
 	rm -rf .build build

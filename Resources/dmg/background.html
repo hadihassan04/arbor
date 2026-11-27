@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- DMG window background. Light on purpose: Finder draws icon labels black in light mode whatever the picture is. Rendered to PNG by Scripts/make-dmg.sh with headless Chrome.
+     Window is 660×400 pt. Icon centres (must match make-dmg.sh): Arbor 180,176 · Applications 480,216. -->
+<meta charset="utf-8">
+<style>
+@font-face { font-family: Geist; src: url(geist.woff2) format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "Geist Mono"; src: url(geist-mono.woff2) format("woff2"); font-weight: 100 900; }
+html, body { margin: 0; width: 660px; height: 400px; overflow: hidden; }
+body {
+  background:
+    radial-gradient(1.1px 1.1px at 11px 11px, #CDD2DA 98%, transparent) 0 0 / 22px 22px,
+    radial-gradient(120% 90% at 50% 0%, #FFFFFF 0%, #F7F8FA 55%, #EEF0F3 100%);
+  font-family: Geist, sans-serif; color: #7C8490;
+  -webkit-font-smoothing: antialiased;
+}
+svg { position: absolute; inset: 0; }
+.foot { position: absolute; left: 28px; right: 28px; bottom: 22px; display: flex; justify-content: space-between;
+        font: 500 11px/1 "Geist Mono", monospace; letter-spacing: .02em; }
+.foot b { color: #3E4450; font-weight: 500; }
+</style>
+<svg width="660" height="400" viewBox="0 0 660 400">
+  <defs>
+    <linearGradient id="g" x1="0" x2="1">
+      <stop offset="0" stop-color="#4085F5"/><stop offset=".38" stop-color="#C74DDB"/><stop offset="1" stop-color="#C74DDB"/>
+    </linearGradient>
+  </defs>
+  <!-- branch: leaves the app icon's right edge, lands at the Applications folder's left edge -->
+  <path d="M252 176 C 340 176, 330 216, 408 216" fill="none" stroke="url(#g)" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="252" cy="176" r="4.5" fill="#4085F5"/>
+  <circle cx="408" cy="216" r="4.5" fill="#F7F8FA" stroke="#C74DDB" stroke-width="2.5"/>
+</svg>
+<div class="foot"><span><b>Drag Arbor into Applications</b></span><span id="v"></span></div>
+<script>
+  const p = new URLSearchParams(location.search);
+  document.getElementById("v").textContent = (p.get("v") ? "Version " + p.get("v") + "  ·  " : "") + "macOS 15 or later";
+</script>
