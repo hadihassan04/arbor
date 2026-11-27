@@ -63,12 +63,17 @@ struct PaneView: View {
             Text(pane.title).font(.headline).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
             Button { pane.isFilterVisible.toggle(); if !pane.isFilterVisible { pane.filterText = "" } } label: {
-                Image(systemName: pane.filterText.isEmpty ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                Image(systemName: "magnifyingglass")
+                    .symbolVariant(pane.filterText.isEmpty ? .none : .circle.fill)
             }
             .buttonStyle(.paneHeader)
-            .help("Filter this folder")
-            Text("\(pane.visibleItems.count)")
-                .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+            .help("Search this folder")
+            // The status bar already shows the item count; here it only earns its place
+            // while a search hides some of the folder.
+            if !pane.filterText.isEmpty {
+                Text("\(pane.visibleItems.count) of \(pane.items.count)")
+                    .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, 10)
         .frame(height: Metrics.headerHeight)
@@ -77,7 +82,7 @@ struct PaneView: View {
 
 
     private var filterField: some View {
-        TextField("Filter: name  .pdf  >10mb  <500kb  /folder", text: $pane.filterText)
+        TextField("Search: name  .pdf  >10mb  <500kb  /folder", text: $pane.filterText)
             .textFieldStyle(.roundedBorder)
             .controlSize(.small)
             .padding(.horizontal, 8)
