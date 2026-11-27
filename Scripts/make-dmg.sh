@@ -21,7 +21,7 @@ lipo -archs build/Arbor.app/Contents/MacOS/Arbor
 # Background: 1x and 2x renders joined into one HiDPI TIFF.
 rm -rf "$WORK"; mkdir -p "$WORK"
 for S in 1 2; do
-  "$CHROME" --headless=new --disable-gpu --hide-scrollbars --window-size=660,400 \
+  "$CHROME" --headless=new --disable-gpu --hide-scrollbars --window-size=2400,1500 \
     --force-device-scale-factor=$S --virtual-time-budget=2000 \
     --screenshot="$WORK/bg@${S}x.png" "file://$ROOT/Resources/dmg/background.html?v=$VERSION" 2>/dev/null
 done

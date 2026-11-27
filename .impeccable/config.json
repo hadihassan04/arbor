@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "tiny-text",
+        "value": "*",
+        "files": [
+          "Resources/dmg/background.html"
+        ],
+        "createdAt": "2026-11-27T16:00:43.741Z",
+        "reason": "assistant judgment: one-line 11pt caption in a 660pt Finder install window (Finder labels are 13pt); not body text, rebuilding would change the published release hash"
+      }
+    ]
+  }
+}
