@@ -41,6 +41,13 @@ extension PaneState {
         (visibleItems + items).filter { $0.isDirectory && !$0.isSymlink }.map(\.url)
     }
 
+    /// Stops measuring and watching, e.g. before the volume is ejected.
+    func stopFolderSizes() {
+        sizeJob.cancel()
+        sizeWatcher?.stop()
+        sizeWatcher = nil
+    }
+
     func watchFolderSizes() {
         sizeWatcher?.stop()
         let root = url

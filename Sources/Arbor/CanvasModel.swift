@@ -208,6 +208,32 @@ final class CanvasModel {
         activePane = nil
     }
 
+    /// Ejects a volume. Panes on it stop measuring folder sizes first (an open walk would keep
+    /// the disk busy); once the volume is gone, the panes showing it close.
+    func eject(_ volume: URL, name: String) {
+        let root = volume.standardizedFileURL.path
+        func onVolume(_ url: URL) -> Bool {
+            let p = url.standardizedFileURL.path
+            return p == root || p.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+        }
+        for pane in panes.values where onVolume(pane.url) { pane.stopFolderSizes() }
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Result { try NSWorkspace.shared.unmountAndEjectDevice(at: volume) }
+            }.value
+            switch result {
+            case .success:
+                for id in graph.roots where panes[id].map({ onVolume($0.url) }) == true { close(id) }
+            case .failure(let error):
+                for pane in panes.values where onVolume(pane.url) { pane.refreshFolderSizes(); pane.watchFolderSizes() }
+                let alert = NSAlert()
+                alert.messageText = "\u{201C}\(name)\u{201D} couldn\u{2019}t be ejected"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
+    }
+
     /// Moves a pane to its parent folder (closes its children).
     func goUp(_ pane: PaneID) {
         guard let state = panes[pane] else { return }

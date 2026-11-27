@@ -8,6 +8,8 @@ struct SidebarLocation: Identifiable, Hashable {
     let url: URL
     let title: String
     let symbol: String
+    /// External, removable and network volumes: shown with an Eject button.
+    var ejectable = false
 }
 
 enum SidebarSources {
@@ -39,13 +41,16 @@ enum SidebarSources {
         if fm.fileExists(atPath: icloud.path) {
             out.append(SidebarLocation(url: icloud, title: "iCloud Drive", symbol: "icloud"))
         }
-        let keys: [URLResourceKey] = [.volumeLocalizedNameKey, .volumeIsRemovableKey, .volumeIsInternalKey]
+        let keys: [URLResourceKey] = [.volumeLocalizedNameKey, .volumeIsRemovableKey, .volumeIsInternalKey,
+                                      .volumeIsEjectableKey, .volumeIsRootFileSystemKey]
         let volumes = fm.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
         for v in volumes {
             let values = try? v.resourceValues(forKeys: Set(keys))
             let name = values?.volumeLocalizedName ?? v.lastPathComponent
             let symbol = (values?.volumeIsInternal ?? true) ? "internaldrive" : "externaldrive"
-            out.append(SidebarLocation(url: v, title: name, symbol: symbol))
+            let ejectable = !(values?.volumeIsRootFileSystem ?? false)
+                && ((values?.volumeIsEjectable ?? false) || (values?.volumeIsRemovable ?? false) || !(values?.volumeIsInternal ?? true))
+            out.append(SidebarLocation(url: v, title: name, symbol: symbol, ejectable: ejectable))
         }
         let trash = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
         out.append(SidebarLocation(url: trash, title: "Trash", symbol: "trash"))
@@ -149,11 +154,16 @@ struct SidebarView: View {
     }
 
     private func row(_ loc: SidebarLocation, current: URL?) -> some View {
-        SidebarRow(title: loc.title, symbol: loc.symbol, isCurrent: current == loc.url.standardizedFileURL) {
+        let eject: (() -> Void)? = loc.ejectable ? { model.eject(loc.url, name: loc.title) } : nil
+        return SidebarRow(title: loc.title, symbol: loc.symbol, isCurrent: current == loc.url.standardizedFileURL,
+                          onEject: eject) {
             let add = NSEvent.modifierFlags.contains(.command)
             model.openRoot(loc.url, replacing: !add)
         }
         .help("\(loc.url.path)\nClick to show it on the canvas. \u{2318}-click to add it next to what\u{2019}s open.")
+        .contextMenu {
+            if let eject { Button("Eject \u{201C}\(loc.title)\u{201D}", action: eject) }
+        }
     }
 }
 
@@ -166,6 +176,8 @@ struct SidebarRow: View {
     /// Commands (Save…, New) rather than places: drawn in the secondary colour.
     var secondary = false
     var onClose: (() -> Void)? = nil
+    /// Volumes that can be ejected show a permanent eject button, as in Finder.
+    var onEject: (() -> Void)? = nil
     let action: () -> Void
 
     @ViewState private var hovered = false
@@ -184,6 +196,9 @@ struct SidebarRow: View {
                 if let onClose, hovered || isCurrent {
                     SidebarCloseButton(action: onClose)
                         .transition(.opacity)
+                }
+                if let onEject {
+                    SidebarIconButton(symbol: "eject.fill", help: "Eject \u{201C}\(title)\u{201D}", action: onEject)
                 }
             }
             .padding(.horizontal, 6)
@@ -224,11 +239,23 @@ struct SidebarRowStyle: ButtonStyle {
 /// Small close button with its own hover circle.
 private struct SidebarCloseButton: View {
     let action: () -> Void
+
+    var body: some View {
+        SidebarIconButton(symbol: "xmark", help: "Close this folder and the panes opened from it", action: action)
+            .accessibilityLabel("Close")
+    }
+}
+
+/// Small trailing icon button in a sidebar row, with its own hover circle.
+private struct SidebarIconButton: View {
+    let symbol: String
+    let help: String
+    let action: () -> Void
     @ViewState private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark")
+            Image(systemName: symbol)
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(hovered ? .primary : .secondary)
                 .frame(width: 16, height: 16)
@@ -237,7 +264,6 @@ private struct SidebarCloseButton: View {
         }
         .buttonStyle(.plain)
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hovered = h } }
-        .help("Close this folder and the panes opened from it")
-        .accessibilityLabel("Close")
+        .help(help)
     }
 }
