@@ -1,0 +1,120 @@
+import ArborCore
+import Foundation
+
+/// Folder sizes are measured only for folders and packages inside open panes, one at a time
+/// per pane, off the main thread. Results go into a cache shared by all panes, so reopening a
+/// folder or showing it in a second pane doesn't walk it again. Each pane runs a
+/// directory-level FSEvents stream over its folder; a change anywhere inside marks the
+/// affected sizes stale, and they are measured again once a cool-down passes that grows with
+/// how long their last walk took (see `FolderSizeCache.dueDate`).
+@MainActor enum FolderSizeStore {
+    static var cache = FolderSizeCache()
+}
+
+/// The pane's measuring task. Cancelled when the pane retargets, or when the pane is released
+/// (this box is released with it), which stops a walk in progress.
+final class SizeJob: @unchecked Sendable {
+    // Only touched on the main actor.
+    var task: Task<Void, Never>?
+    var generation = 0
+    var isWaiting = false
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        generation += 1
+        isWaiting = false
+    }
+
+    deinit { task?.cancel() }
+}
+
+extension PaneState {
+    private enum SizingStep {
+        case measure(URL)
+        case wait(TimeInterval)
+    }
+
+    /// Folders and packages whose size this pane shows, rows on screen order first.
+    /// Symlinks are left out: their target is measured where it lives.
+    private var foldersToSize: [URL] {
+        (visibleItems + items).filter { $0.isDirectory && !$0.isSymlink }.map(\.url)
+    }
+
+    func watchFolderSizes() {
+        sizeWatcher?.stop()
+        let root = url
+        let canonical = url.canonicalFileURL.path
+        let watcher = FileWatcher(directoriesUnder: [root]) { [weak self] dirs in
+            Task { @MainActor in self?.contentsChanged(dirs, root: root, canonicalRoot: canonical) }
+        }
+        watcher.start()
+        sizeWatcher = watcher
+    }
+
+    private func contentsChanged(_ dirs: [String], root: URL, canonicalRoot: String) {
+        guard root == url else { return }
+        for dir in dirs {
+            if let changed = FolderSizer.relocate(dir, from: canonicalRoot, to: root) {
+                FolderSizeStore.cache.invalidate(changed)
+            }
+        }
+        refreshFolderSizes()
+    }
+
+    /// Shows cached sizes for this pane's folders and measures the ones that are missing or stale.
+    func refreshFolderSizes() {
+        let cache = FolderSizeStore.cache
+        var known: [URL: Int64] = [:]
+        for folder in foldersToSize {
+            if let entry = cache.entry(for: folder) { known[folder] = entry.bytes }
+        }
+        if known != folderSizes { setFolderSizes(known) }
+
+        // A task waiting out a cool-down may have new work due sooner: restart it.
+        if sizeJob.task != nil, sizeJob.isWaiting { sizeJob.cancel() }
+        guard sizeJob.task == nil else { return }
+        let generation = sizeJob.generation
+        let root = url
+        sizeJob.task = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let step = self?.nextSizingStep() else { break }
+                switch step {
+                case .wait(let seconds):
+                    if let job = self?.sizeJob, job.generation == generation { job.isWaiting = true }
+                    try? await Task.sleep(for: .seconds(seconds))
+                    if let job = self?.sizeJob, job.generation == generation { job.isWaiting = false }
+                case .measure(let folder):
+                    let started = Date()
+                    let walk = Task.detached(priority: .utility) { FolderSizer.size(of: folder) }
+                    let bytes = await withTaskCancellationHandler { await walk.value } onCancel: { walk.cancel() }
+                    guard let bytes, !Task.isCancelled else { break }
+                    FolderSizeStore.cache.store(bytes, for: folder, measuredAt: started, duration: Date().timeIntervalSince(started))
+                    guard let pane = self, pane.url == root else { break }
+                    var sizes = pane.folderSizes
+                    sizes[folder] = bytes
+                    pane.setFolderSizes(sizes)
+                }
+            }
+            if let self, self.sizeJob.generation == generation { self.sizeJob.task = nil }
+        }
+    }
+
+    private func setFolderSizes(_ sizes: [URL: Int64]) {
+        folderSizes = sizes
+        if sort.key == .size { recompute() }
+    }
+
+    /// The next folder to measure, or how long until a stale one is due; nil when all are current.
+    private func nextSizingStep() -> SizingStep? {
+        let cache = FolderSizeStore.cache
+        let now = Date()
+        var soonest: Date?
+        for folder in foldersToSize {
+            guard let due = cache.dueDate(for: folder) else { continue }
+            if due <= now { return .measure(folder) }
+            soonest = min(soonest ?? due, due)
+        }
+        return soonest.map { .wait($0.timeIntervalSince(now)) }
+    }
+}

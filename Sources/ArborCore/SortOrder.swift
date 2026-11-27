@@ -36,10 +36,11 @@ public struct FileSortOrder: Hashable, Codable, Sendable {
         }
     }
 
-    public func sorted(_ items: [FileItem]) -> [FileItem] {
+    /// `size` supplies sizes the items don't carry themselves (measured folders and packages).
+    public func sorted(_ items: [FileItem], size: (FileItem) -> Int64? = { $0.size }) -> [FileItem] {
         items.sorted { a, b in
             if foldersFirst, a.isFolder != b.isFolder { return a.isFolder }
-            let r = compare(a, b)
+            let r = key == .size ? Self.cmp(size(a) ?? -1, size(b) ?? -1) : compare(a, b)
             if r == .orderedSame {
                 return a.name.localizedStandardCompare(b.name) == .orderedAscending
             }

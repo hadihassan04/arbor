@@ -137,11 +137,13 @@ struct PaneView: View {
         let branches = model.childBranchColors(of: pane.id)
         let rowHeight = pane.rowHeight
         let largeIcons = pane.largeListIcons
+        let folderSizes = pane.folderSizes
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(pane.visibleItems) { item in
-                        row(item, branch: branches(item), height: rowHeight, largeIcons: largeIcons).id(item.url)
+                        row(item, branch: branches(item), height: rowHeight, largeIcons: largeIcons, size: item.size ?? folderSizes[item.url])
+                            .id(item.url)
                     }
                 }
                 .padding(.bottom, 4)
@@ -157,7 +159,7 @@ struct PaneView: View {
         }
     }
 
-    private func row(_ item: FileItem, branch: Color?, height: CGFloat, largeIcons: Bool) -> some View {
+    private func row(_ item: FileItem, branch: Color?, height: CGFloat, largeIcons: Bool, size: Int64?) -> some View {
         let selected = pane.selection.contains(item.url)
         return HStack(spacing: 0) {
             HStack(spacing: 6) {
@@ -173,7 +175,7 @@ struct PaneView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(item.size.map(Formatters.size) ?? "--")
+            Text(size.map(Formatters.size) ?? "--")
                 .frame(width: 70, alignment: .trailing)
                 .foregroundStyle(selected ? .primary : .secondary)
             Text(item.dateModified.map(Formatters.date) ?? "")

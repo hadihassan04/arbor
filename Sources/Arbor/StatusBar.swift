@@ -24,7 +24,7 @@ struct StatusBar: View {
         guard let p = model.active else { return "No pane" }
         let n = p.selection.count
         if n == 0 { return "\(p.visibleItems.count) items" }
-        let bytes = p.selectedItems.compactMap(\.size).reduce(0, +)
+        let bytes = p.selectedItems.compactMap { $0.size ?? p.folderSizes[$0.url] }.reduce(0, +)
         let size = bytes > 0 ? ", \(Formatters.size(bytes))" : ""
         return n == 1 ? "1 item selected\(size)" : "\(n) items selected\(size)"
     }

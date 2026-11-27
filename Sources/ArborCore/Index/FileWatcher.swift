@@ -15,12 +15,25 @@ public final class FileWatcher: @unchecked Sendable {
     private let box: Box
     private let queue = DispatchQueue(label: "arbor.filewatcher")
     private let lock = NSLock()
+    private let fileEvents: Bool
     private var stream: FSEventStreamRef?
 
-    private init(paths: [URL], latency: TimeInterval, deliverTo deliver: @escaping @Sendable ([(path: String, flags: UInt32)]) -> Void) {
+    private init(paths: [URL], latency: TimeInterval, fileEvents: Bool = true,
+                 deliverTo deliver: @escaping @Sendable ([(path: String, flags: UInt32)]) -> Void) {
         self.paths = paths.map { $0.canonicalFileURL.path }
         self.latency = latency
+        self.fileEvents = fileEvents
         self.box = Box(deliver)
+    }
+
+    /// Directory-level stream: `handler` receives the paths of directories whose direct contents
+    /// changed anywhere under `paths` (canonical paths, no trailing slash). Far fewer events than
+    /// file-level streams, since the system coalesces them per directory.
+    public convenience init(directoriesUnder paths: [URL], latency: TimeInterval = 1, handler: @escaping @Sendable ([String]) -> Void) {
+        self.init(paths: paths, latency: latency, fileEvents: false, deliverTo: { events in
+            let dirs = events.map { $0.path.count > 1 && $0.path.hasSuffix("/") ? String($0.path.dropLast()) : $0.path }
+            if !dirs.isEmpty { handler(dirs) }
+        })
     }
 
     /// `handler` receives the set of directories whose contents changed (parents of changed items;
@@ -69,7 +82,8 @@ public final class FileWatcher: @unchecked Sendable {
             for i in 0..<min(count, list.count) { events.append((list[i], eventFlags[i])) }
             box.deliver(events)
         }
-        let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer)
+        var flags = UInt32(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer)
+        if fileEvents { flags |= UInt32(kFSEventStreamCreateFlagFileEvents) }
         guard let s = FSEventStreamCreate(
             nil, callback, &ctx, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, flags
         ) else {

@@ -402,3 +402,57 @@ private final class Sandbox {
         #expect(sb.read("b.txt") == "B")
     }
 }
+
+// MARK: - Folder sizes
+
+@Suite struct FolderSizeTests {
+    @Test func sumsNestedFilesIncludingHiddenAndPackages() throws {
+        let box = try Sandbox()
+        try box.write("a/one.txt", "12345")
+        try box.write("a/deep/two.txt", "123")
+        try box.write("a/.hidden", "12")
+        try box.write("a/Thing.app/Contents/bin", "1234")
+        #expect(FolderSizer.size(of: box.url("a")) == 14)
+        #expect(FolderSizer.size(of: box.url("a/Thing.app")) == 4)
+    }
+
+    @Test func doesNotFollowSymlinks() throws {
+        let box = try Sandbox()
+        try box.write("big/file", String(repeating: "x", count: 1000))
+        try box.dir("a")
+        try FileManager.default.createSymbolicLink(at: box.url("a/link"), withDestinationURL: box.url("big"))
+        #expect((FolderSizer.size(of: box.url("a")) ?? 0) < 1000)
+    }
+
+    @Test func relocatesEventPathsUnderThePaneURL() {
+        let pane = URL(fileURLWithPath: "/var/folders/x")
+        #expect(FolderSizer.relocate("/private/var/folders/x/a/b", from: "/private/var/folders/x", to: pane)?.path == "/var/folders/x/a/b")
+        #expect(FolderSizer.relocate("/private/var/folders/x", from: "/private/var/folders/x", to: pane) == pane)
+        #expect(FolderSizer.relocate("/private/var/folders/xy", from: "/private/var/folders/x", to: pane) == nil)
+        #expect(FolderSizer.relocate("/Users/me", from: "/", to: URL(fileURLWithPath: "/"))?.path == "/Users/me")
+    }
+
+    @Test func staleSizesWaitOutACoolDownScaledToWalkTime() {
+        var cache = FolderSizeCache()
+        let folder = URL(fileURLWithPath: "/tmp/a")
+        let t0 = Date(timeIntervalSince1970: 1000)
+        #expect(cache.dueDate(for: folder) == .distantPast)
+        cache.store(10, for: folder, measuredAt: t0, duration: 2)
+        #expect(cache.dueDate(for: folder) == nil)
+
+        // A change deep inside marks the folder and its ancestors stale, keeping the old size.
+        cache.invalidate(URL(fileURLWithPath: "/tmp/a/b/c.txt"), at: t0.addingTimeInterval(5))
+        #expect(cache.entry(for: folder)?.bytes == 10)
+        #expect(cache.dueDate(for: folder) == t0.addingTimeInterval(20))
+    }
+
+    @Test func changeDuringAWalkKeepsTheFolderStale() {
+        var cache = FolderSizeCache()
+        let folder = URL(fileURLWithPath: "/tmp/a")
+        let start = Date(timeIntervalSince1970: 1000)
+        cache.store(1, for: folder, measuredAt: start.addingTimeInterval(-100), duration: 1)
+        cache.invalidate(folder.appendingPathComponent("x"), at: start.addingTimeInterval(1))
+        cache.store(2, for: folder, measuredAt: start, duration: 3)
+        #expect(cache.entry(for: folder)?.isStale == true)
+    }
+}

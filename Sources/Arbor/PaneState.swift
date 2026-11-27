@@ -51,12 +51,18 @@ final class PaneState {
     /// Keeps the listing in sync with the disk. Released (and its fd closed) with the pane.
     @ObservationIgnored private var watcher: FolderWatcher?
 
+    /// Measured sizes of the folders and packages in this pane (see FolderSizes.swift).
+    var folderSizes: [URL: Int64] = [:]
+    @ObservationIgnored var sizeJob = SizeJob()
+    @ObservationIgnored var sizeWatcher: FileWatcher?
+
     init(id: PaneID, url: URL, showHidden: Bool) {
         self.id = id
         self.url = url
         self.showHidden = showHidden
         reload()
         watch()
+        watchFolderSizes()
     }
 
     var title: String {
@@ -69,8 +75,11 @@ final class PaneState {
         cursor = nil
         renaming = nil
         scrollY = 0
+        sizeJob.cancel()
+        folderSizes = [:]
         reload()
         watch()
+        watchFolderSizes()
     }
 
     private func watch() {
@@ -103,17 +112,18 @@ final class PaneState {
         if changed { items = loaded }
         if error != newError { error = newError }
         isLoading = false
-        if changed { recompute() }
+        if changed { recompute(); refreshFolderSizes() }
     }
 
     func index(of url: URL) -> Int? {
         visibleIndex[url]
     }
 
-    private func recompute() {
+    func recompute() {
         let q = FilterQuery(filterText)
         let filtered = q.isEmpty ? items : items.filter(q.matches)
-        let sorted = sort.sorted(filtered)
+        let sizes = folderSizes
+        let sorted = sort.sorted(filtered) { $0.size ?? sizes[$0.url] }
         var index = [URL: Int](minimumCapacity: sorted.count)
         for (i, item) in sorted.enumerated() where index[item.url] == nil { index[item.url] = i }
         visibleItems = sorted

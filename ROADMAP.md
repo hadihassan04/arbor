@@ -48,7 +48,8 @@ Built but not yet exercised by hand:
 - [ ] **⌘K command palette**: fuzzy search over the index, actions and recent
       folders; open any result as a pane
 - [ ] **Smart panes**: a pane backed by a saved search (e.g. `.dmg >100mb`) that updates live
-- [ ] **Folder sizes & size map**: shade rows/panes by size, treemap view to find space hogs
+- [x] **Folder sizes**: measured in the background for open panes only, cached, refreshed via FSEvents
+- [ ] **Size map**: shade rows/panes by size, treemap view to find space hogs
 - [ ] **Git awareness**: branch name, modified/untracked badges inside repositories
 - [ ] **Open here in…**: Terminal, VS Code, Claude Code; copy shell-escaped paths
 - [ ] **Canvas bookmarks / minimap**: named spots on the canvas, jump back to them
