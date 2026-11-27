@@ -130,6 +130,14 @@ final class SearchController {
         return (try? await service.search(text, limit: limit)) ?? []
     }
 
+    /// Index state for the status bar: only while indexing or after an error.
+    var statusBarText: String? {
+        switch state {
+        case .indexing, .failed: statusText
+        case .off, .ready: nil
+        }
+    }
+
     var statusText: String {
         switch state {
         case .off: "Index off"

@@ -9,7 +9,7 @@ struct StatusBar: View {
         HStack(spacing: 12) {
             Text(selectionText)
             Spacer()
-            Text(SearchController.shared.statusText)
+            if let index = SearchController.shared.statusBarText { Text(index) }
             if let free = freeSpace { Text("\(free) free") }
             Text("\(model.graph.count) panes")
         }
