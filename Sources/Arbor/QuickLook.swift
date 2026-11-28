@@ -89,9 +89,20 @@ final class PaneWindowController: NSResponder {
         QuickLook.reloadIfVisible()
     }
 
+    // Edit ▸ Copy / Cut / Paste when no text field has focus (the keys go through KeyboardNav).
+    @objc func copy(_ sender: Any?) { if let p = model?.active { FileClipboard.copy(p.selectedItems.map(\.url)) } }
+    @objc func cut(_ sender: Any?) { if let p = model?.active { FileClipboard.cut(p.selectedItems.map(\.url)) } }
+    @objc func paste(_ sender: Any?) { if let p = model?.active { FileClipboard.paste(into: p.url) } }
+
     override func responds(to aSelector: Selector!) -> Bool {
         if aSelector == #selector(selectAll(_:)) {
             return MainActor.assumeIsolated { model?.active != nil }
+        }
+        if aSelector == #selector(copy(_:)) || aSelector == #selector(cut(_:)) {
+            return MainActor.assumeIsolated { !(model?.active?.selection.isEmpty ?? true) }
+        }
+        if aSelector == #selector(paste(_:)) {
+            return MainActor.assumeIsolated { model?.active != nil && FileClipboard.canPaste }
         }
         return super.responds(to: aSelector)
     }

@@ -26,6 +26,12 @@ struct ItemMenu: View {
         OpenWithMenu(targets: targets, item: item)
         Button("Quick Look") { QuickLook.show(targets, in: pane, model: model) }
         Divider()
+        Button("Copy") { FileClipboard.copy(targets) }
+        Button("Cut") { FileClipboard.cut(targets) }
+        if item.isFolder, FileClipboard.canPaste {
+            Button("Paste Into “\(item.name)”") { FileClipboard.paste(into: item.url) }
+        }
+        Divider()
         Button("Rename") { startRename() }
         Button("Duplicate") { FileOps.duplicate(targets) }
         Button("Make Alias") { FileOps.makeAlias(targets) }
@@ -49,6 +55,8 @@ struct PaneMenu: View {
 
     var body: some View {
         Button("New Folder") { if FileOps.newFolder(in: pane.url) != nil { pane.reload() } }
+        Button(FileClipboard.isCut ? "Move Items Here" : "Paste") { FileClipboard.paste(into: pane.url) }
+            .disabled(!FileClipboard.canPaste)
         Button("Refresh") { pane.reload() }
         Divider()
         Button("Enclosing Folder") { model.goUp(pane.id) }

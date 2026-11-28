@@ -72,6 +72,7 @@ extension PaneView {
             iconLabel(item, selected: selected)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .opacity(FileClipboard.cutItems.contains(item.url) ? 0.45 : 1)
         .frame(maxWidth: .infinity)
         .frame(height: grid.cellHeight, alignment: .top)
         .help(item.name)

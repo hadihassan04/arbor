@@ -195,6 +195,7 @@ struct PaneView: View {
         .monospacedDigit()
         .padding(.horizontal, 10)
         .frame(height: height)
+        .opacity(FileClipboard.cutItems.contains(item.url) ? 0.45 : 1)
         .background {
             if dropRow == item.url {
                 RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2)

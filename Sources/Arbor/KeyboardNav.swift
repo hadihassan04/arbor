@@ -81,8 +81,15 @@ extension PaneWindowController {
                 pane.clearSelection()
             }
         default:
-            if command, mods == [.command], event.charactersIgnoringModifiers?.lowercased() == "a" {
+            let key = event.charactersIgnoringModifiers?.lowercased()
+            if command, mods == [.command], key == "a" {
                 pane.selectAll()
+            } else if mods == [.command], key == "c" || key == "x" {
+                let urls = pane.selectedItems.map(\.url)
+                if urls.isEmpty { handled = false } else if key == "c" { FileClipboard.copy(urls) } else { FileClipboard.cut(urls) }
+            } else if mods == [.command] || mods == [.command, .option], key == "v" {
+                // ⌘V copies (or moves what was cut); ⌥⌘V moves, as in Finder.
+                if FileClipboard.canPaste { FileClipboard.paste(into: pane.url, forceMove: mods.contains(.option)) } else { handled = false }
             } else if mods.subtracting(.shift).isEmpty, let chars = event.characters, isTypeSelectable(chars) {
                 typeSelect(chars, in: pane)
             } else {
