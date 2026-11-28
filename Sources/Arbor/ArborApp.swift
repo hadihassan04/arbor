@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = services
         SearchController.shared.startIfEnabled()
         NSUpdateDynamicServices()
+        Updater.shared.start()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
             MainActor.assumeIsolated { AppRouter.shared.saveSession() }
         }
@@ -43,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         AppRouter.shared.saveSession()
         FolderSizeStore.saveNow()
+        Updater.shared.installOnQuit()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

@@ -39,6 +39,7 @@ private struct GeneralSettings: View {
     @AppStorage(AppSettings.Key.startPath.rawValue) private var startPath = ""
     @AppStorage(AppSettings.Key.folderClickReplaces.rawValue) private var clickReplaces = false
     @AppStorage(AppSettings.Key.openInFinderInstead.rawValue) private var openInFinder = false
+    @AppStorage(AppSettings.Key.autoInstallUpdates.rawValue) private var autoInstall = true
     @ViewState private var viewer = GeneralSettings.lookupViewer()
     @ViewState private var viewerStatus = ""
 
@@ -93,9 +94,22 @@ private struct GeneralSettings: View {
                 Toggle("Pass folders on to Finder instead", isOn: $openInFinder)
                 Caption("For folders dropped on Arbor\u{2019}s Dock icon, sent from the Services menu or opened with an arbor:// link. The desktop, Trash and some system windows always use Finder.")
             }
+
+            updatesSection
         }
         .formStyle(.grouped)
-        .frame(width: 580, height: 530)
+        .frame(width: 580, height: 660)
+    }
+
+    private var updatesSection: some View {
+        Section("Updates") {
+            Toggle("Automatically install updates", isOn: $autoInstall)
+                .onChange(of: autoInstall) { Updater.shared.autoInstallChanged() }
+            Caption(autoInstall
+                ? "New versions download in the background and install the next time you quit. A button in the sidebar lets you restart into one sooner."
+                : "When a new version is out, a button in the sidebar downloads it. Nothing installs until you restart from that button.")
+            UpdateStatusRow()
+        }
     }
 
     private var startFolderPicker: some View {
@@ -648,5 +662,41 @@ private struct SearchSettings: View {
         rootsText = roots.filter { $0 != s }.joined(separator: "\n")
         selected = nil
         search.restart()
+    }
+}
+
+/// Which version is running, what the last check found, and a Check Now button.
+private struct UpdateStatusRow: View {
+    private let updater = Updater.shared
+
+    var body: some View {
+        LabeledContent("Arbor \(updater.currentVersion.description)") {
+            HStack(spacing: 8) {
+                Text(status).foregroundStyle(.secondary).lineLimit(1)
+                Button("Check Now") { updater.check() }
+                    .disabled(!updater.isSupported || busy)
+            }
+        }
+    }
+
+    private var busy: Bool {
+        switch updater.phase {
+        case .checking, .downloading: true
+        default: false
+        }
+    }
+
+    private var status: String {
+        guard updater.isSupported else { return "Updates need Arbor in your Applications folder" }
+        switch updater.phase {
+        case .checking: return "Checking\u{2026}"
+        case .available(let r): return "\(r.version) is available"
+        case .downloading(let r, let p): return "Downloading \(r.version)\u{2026} \(Int(p * 100))%"
+        case .ready(let r): return "\(r.version) is ready to install"
+        case .idle:
+            if let e = updater.lastError { return "Couldn\u{2019}t check: \(e)" }
+            guard let d = updater.lastChecked else { return "Not checked yet" }
+            return "Up to date, checked \(d.formatted(.relative(presentation: .named)))"
+        }
     }
 }

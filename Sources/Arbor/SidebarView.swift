@@ -170,6 +170,10 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+            UpdateButton()
+                .animation(.spring(duration: 0.35, bounce: 0.2), value: Updater.shared.phase)
+        }
     }
 
     /// The root of the branch the active pane belongs to.

@@ -14,6 +14,7 @@ enum AppSettings {
         case folderClickReplaces    // plain click on a folder replaces the pane's other branches
         case showBranchLines
         case favoritePaths          // folders the user added to Favorites, newline-separated
+        case autoInstallUpdates     // download updates in the background and install them on quit
         // Appearance
         case paneWidth
         case rowDensity             // RowDensity.rawValue

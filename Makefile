@@ -1,4 +1,4 @@
-.PHONY: build test app run dmg clean
+.PHONY: build test app run dmg release clean
 
 build:
 	swift build
@@ -14,6 +14,9 @@ run: app
 
 dmg:
 	Scripts/make-dmg.sh
+
+release:
+	Scripts/release.sh
 
 clean:
 	rm -rf .build build
