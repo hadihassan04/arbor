@@ -8,8 +8,8 @@ public enum FolderSizer {
     /// Hidden files and package contents count; symlinks are not followed, other mounted
     /// volumes nested inside (like `/System/Volumes/Data`) are skipped, and unreadable
     /// subfolders are left out (an unreadable folder measures 0). Returns nil only if the
-    /// current task is cancelled midway.
-    public static func size(of url: URL) -> Int64? {
+    /// current task is cancelled midway. Folders in `skipping` (absolute paths) are not entered.
+    public static func size(of url: URL, skipping: Set<String> = []) -> Int64? {
         let root = url.standardizedFileURL.path
         let mounts = Set((FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil) ?? [])
             .map(\.standardizedFileURL.path)).subtracting([root])
@@ -24,6 +24,7 @@ public enum FolderSizer {
             guard let v = try? item.resourceValues(forKeys: keys) else { continue }
             if v.isDirectory == true {
                 if !mounts.isEmpty, mounts.contains(item.path) { walk.skipDescendants() }
+                if !skipping.isEmpty, skipping.contains(item.standardizedFileURL.path) { walk.skipDescendants() }
             } else {
                 total += Int64(v.totalFileSize ?? v.fileSize ?? 0)
             }

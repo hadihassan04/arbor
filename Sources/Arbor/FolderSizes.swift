@@ -73,6 +73,8 @@ final class SizeJob: @unchecked Sendable {
     var task: Task<Void, Never>?
     var generation = 0
     var isWaiting = false
+    /// Measuring is held back until the Full Disk Access decision (see AccessGate).
+    var waitingForAccess = false
 
     func cancel() {
         task?.cancel()
@@ -93,7 +95,23 @@ extension PaneState {
     /// Folders and packages whose size this pane shows, rows on screen order first.
     /// Symlinks are left out: their target is measured where it lives.
     private var foldersToSize: [URL] {
-        (visibleItems + items).filter { $0.isDirectory && !$0.isSymlink }.map(\.url)
+        let skipped = Self.protectedPaths(outside: url)
+        return (visibleItems + items).filter { $0.isDirectory && !$0.isSymlink }.map(\.url)
+            .filter { skipped.isEmpty || !Self.isInside($0.standardizedFileURL.path, skipped) }
+    }
+
+    /// Without Full Disk Access, reading Desktop, Documents, Music and the other protected
+    /// folders makes macOS ask for each one. Measuring must not cause those prompts, so it
+    /// leaves them out, except the protected folder this pane is already in (the user opened it).
+    static func protectedPaths(outside root: URL) -> Set<String> {
+        guard !AccessGate.shared.granted else { return [] }
+        let users = FileManager.default.homeDirectoryForCurrentUser.deletingLastPathComponent().path
+        let rootPath = root.standardizedFileURL.path
+        return Set(FullDiskAccess.protectedFolders.map { "\(users)/\($0)" }.filter { !isInside(rootPath, [$0]) })
+    }
+
+    private static func isInside(_ path: String, _ folders: Set<String>) -> Bool {
+        folders.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 
     /// Stops measuring and watching, e.g. before the volume is ejected.
@@ -126,6 +144,18 @@ extension PaneState {
 
     /// Shows cached sizes for this pane's folders and measures the ones that are missing or stale.
     func refreshFolderSizes() {
+        // Nothing reads the disk behind the Full Disk Access sheet: the walk would set off
+        // the very prompts the sheet is there to avoid.
+        guard AccessGate.shared.isOpen else {
+            if !sizeJob.waitingForAccess {
+                sizeJob.waitingForAccess = true
+                AccessGate.shared.whenOpen { [weak self] in
+                    self?.sizeJob.waitingForAccess = false
+                    self?.refreshFolderSizes()
+                }
+            }
+            return
+        }
         let cache = FolderSizeStore.cache
         var known: [URL: Int64] = [:]
         for folder in foldersToSize {
@@ -138,6 +168,7 @@ extension PaneState {
         guard sizeJob.task == nil else { return }
         let generation = sizeJob.generation
         let root = url
+        let skipped = Self.protectedPaths(outside: root)
         sizeJob.task = Task { [weak self] in
             while !Task.isCancelled {
                 guard let step = self?.nextSizingStep() else { break }
@@ -148,7 +179,7 @@ extension PaneState {
                     if let job = self?.sizeJob, job.generation == generation { job.isWaiting = false }
                 case .measure(let folder):
                     let started = Date()
-                    let walk = Task.detached(priority: .utility) { FolderSizer.size(of: folder) }
+                    let walk = Task.detached(priority: .utility) { FolderSizer.size(of: folder, skipping: skipped) }
                     let bytes = await withTaskCancellationHandler { await walk.value } onCancel: { walk.cancel() }
                     guard let bytes, !Task.isCancelled else { break }
                     FolderSizeStore.record(bytes, for: folder, measuredAt: started, duration: Date().timeIntervalSince(started))

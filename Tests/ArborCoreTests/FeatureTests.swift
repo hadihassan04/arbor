@@ -416,6 +416,15 @@ private final class Sandbox {
         #expect(FolderSizer.size(of: box.url("a/Thing.app")) == 4)
     }
 
+    @Test func leavesOutSkippedFolders() throws {
+        let box = try Sandbox()
+        try box.write("a/one.txt", "12345")
+        try box.write("a/private/secret.txt", "123")
+        let skip = box.url("a/private").standardizedFileURL.path
+        #expect(FolderSizer.size(of: box.url("a"), skipping: [skip]) == 5)
+        #expect(FolderSizer.size(of: box.url("a")) == 8)
+    }
+
     @Test func doesNotFollowSymlinks() throws {
         let box = try Sandbox()
         try box.write("big/file", String(repeating: "x", count: 1000))
