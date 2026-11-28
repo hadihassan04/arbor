@@ -179,6 +179,17 @@ final class CanvasModel {
         let id = graph.addRoot(url)
         panes[id] = PaneState(id: id, url: url, showHidden: showHidden)
         activePane = id
+        if !replacing { revealRequest = id }
+    }
+
+    /// Sidebar click: focuses the pane already showing `url` as a root, or adds it as a new root.
+    func showRoot(_ url: URL) {
+        let target = url.standardizedFileURL
+        if let id = graph.roots.first(where: { panes[$0]?.url.standardizedFileURL == target }) {
+            activePane = id
+        } else {
+            openRoot(url, replacing: false)
+        }
     }
 
     /// Opens a folder from a row of `pane` as a linked child pane.

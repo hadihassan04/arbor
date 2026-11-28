@@ -157,12 +157,22 @@ struct SidebarView: View {
         let eject: (() -> Void)? = loc.ejectable ? { model.eject(loc.url, name: loc.title) } : nil
         return SidebarRow(title: loc.title, symbol: loc.symbol, isCurrent: current == loc.url.standardizedFileURL,
                           onEject: eject) {
-            let add = NSEvent.modifierFlags.contains(.command)
-            model.openRoot(loc.url, replacing: !add)
+            model.showRoot(loc.url)
         }
-        .help("\(loc.url.path)\nClick to show it on the canvas. \u{2318}-click to add it next to what\u{2019}s open.")
+        .help("\(loc.url.path)\nClick to open it as another tree on the canvas.")
         .contextMenu {
-            if let eject { Button("Eject \u{201C}\(loc.title)\u{201D}", action: eject) }
+            Button("Open in New Pane") { model.openRoot(loc.url, replacing: false) }
+            Divider()
+            if FileClipboard.canPaste {
+                Button("Paste Into \u{201C}\(loc.title)\u{201D}") { FileClipboard.paste(into: loc.url) }
+                Divider()
+            }
+            Button("Open in Finder") { FileOps.openInFinder(loc.url) }
+            Button("Copy Path") { FileOps.copyPaths([loc.url]) }
+            if let eject {
+                Divider()
+                Button("Eject \u{201C}\(loc.title)\u{201D}", action: eject)
+            }
         }
     }
 }
