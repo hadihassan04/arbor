@@ -64,7 +64,7 @@ private struct GeneralSettings: View {
             }
 
             Section {
-                Picker("Clicking a folder", selection: $clickReplaces) {
+                Picker("Clicking a folder or file", selection: $clickReplaces) {
                     Text("Opens it in a new pane, next to the others").tag(false)
                     Text("Replaces the panes already opened beside it").tag(true)
                 }

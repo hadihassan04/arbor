@@ -255,12 +255,16 @@ struct PaneView: View {
         takeKeyFocus()
         let command = flags.contains(.command), shift = flags.contains(.shift)
         pane.click(item, command: command, shift: shift)
-        // Plain click opens a folder as a new pane next to its siblings and ⌥-click
-        // replaces the unpinned siblings (swapped by the "Clicking a folder" setting).
-        // ⌘/⇧-click only select.
-        if item.isFolder, !command, !shift {
-            let replace = AppSettings.folderClickReplaces != flags.contains(.option)
+        // Plain click opens a folder, or a file's preview, as a new pane next to its siblings
+        // and ⌥-click replaces the unpinned siblings (swapped by the "Clicking a folder or file"
+        // setting). ⌘/⇧-click only select. Arrow keys keep updating one preview instead
+        // (selectionChanged), so stepping through a folder doesn't open a pane per file.
+        guard !command, !shift else { return }
+        let replace = AppSettings.folderClickReplaces != flags.contains(.option)
+        if item.isFolder {
             model.openFolder(item, from: pane.id, pin: !replace)
+        } else {
+            model.openPreview(item.url, from: pane.id, pin: !replace)
         }
     }
 
