@@ -52,13 +52,12 @@ struct PaneView: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            if model.graph[pane.id]?.parent != nil {
-                Button { model.close(pane.id) } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.paneHeader)
-                    .help("Close pane")
-            } else {
+            Button { model.close(pane.id) } label: { Image(systemName: "xmark") }
+                .buttonStyle(.paneHeader).focusable(false)
+                .help(model.graph[pane.id]?.parent == nil ? "Close this folder and the panes opened from it" : "Close pane")
+            if model.graph[pane.id]?.parent == nil {
                 Button { model.goUp(pane.id) } label: { Image(systemName: "chevron.up") }
-                    .buttonStyle(.paneHeader)
+                    .buttonStyle(.paneHeader).focusable(false)
                     .help("Enclosing folder")
             }
             Spacer(minLength: 0)
@@ -69,8 +68,12 @@ struct PaneView: View {
                 Image(systemName: "magnifyingglass")
                     .symbolVariant(pane.filterText.isEmpty ? .none : .circle.fill)
             }
-            .buttonStyle(.paneHeader)
+            .buttonStyle(.paneHeader).focusable(false)
             .help("Search this folder")
+            if model.graph[pane.id]?.parent == nil {
+                // Balances the second button on the left so the title stays centred.
+                Button {} label: { Image(systemName: "chevron.up") }.buttonStyle(.paneHeader).focusable(false).hidden()
+            }
             // The status bar already shows the item count; here it only earns its place
             // while a search hides some of the folder.
             if !pane.filterText.isEmpty {
@@ -116,6 +119,7 @@ struct PaneView: View {
             }
         }
         .buttonStyle(.plain)
+        .focusable(false)
     }
 
     // MARK: Rows

@@ -67,10 +67,8 @@ struct PaneMenu: View {
             Divider()
             Button("Reset Size") { model.resetSize(pane.id) }
         }
-        if model.graph[pane.id]?.parent != nil {
-            Divider()
-            Button("Close Pane") { model.close(pane.id) }
-        }
+        Divider()
+        Button("Close Pane") { model.close(pane.id) }
     }
 }
 
