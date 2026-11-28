@@ -22,6 +22,7 @@ enum AppSettings {
         case viewMode               // PaneViewMode.rawValue
         case thumbnailSize
         case largeListIcons
+        case showFolderSizeInHeader // total size of the folder next to its name in the pane header
         // Index (placeholder, consumed by the index engine)
         case indexInBackground
         case indexRoots             // newline-separated paths

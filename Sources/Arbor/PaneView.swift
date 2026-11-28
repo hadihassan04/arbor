@@ -14,6 +14,7 @@ struct PaneView: View {
     @ViewState private var paneDropTargeted = false
     /// The pointer is over the pane: its overlay scroll bars fade in (see OverlayScrollers).
     @ViewState var hovered = false
+    @AppStorage(AppSettings.Key.showFolderSizeInHeader.rawValue) private var showFolderSize = false
 
     var isActive: Bool { model.activePane == pane.id }
     private var accent: Color { model.color(of: pane.id) }
@@ -63,6 +64,11 @@ struct PaneView: View {
             Spacer(minLength: 0)
             FileIcon(url: pane.url, size: 18)
             Text(pane.title).font(.headline).lineLimit(1).truncationMode(.middle)
+            if showFolderSize, let total = pane.totalSize {
+                Text("(\(Formatters.size(total)))")
+                    .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                    .lineLimit(1).fixedSize()
+            }
             Spacer(minLength: 0)
             Button { pane.isFilterVisible.toggle(); if !pane.isFilterVisible { pane.filterText = "" } } label: {
                 Image(systemName: "magnifyingglass")

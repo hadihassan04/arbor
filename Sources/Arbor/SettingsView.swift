@@ -155,6 +155,7 @@ private struct AppearanceSettings: View {
     @AppStorage(AppSettings.Key.branchColors.rawValue) private var branchColors = true
     @AppStorage(AppSettings.Key.showBranchLines.rawValue) private var showLines = true
     @AppStorage(AppSettings.Key.showHiddenByDefault.rawValue) private var showHidden = false
+    @AppStorage(AppSettings.Key.showFolderSizeInHeader.rawValue) private var showFolderSize = false
     @Bindable private var prefs = ViewPrefs.shared
 
     private var rowDensity: RowDensity { RowDensity(rawValue: density) ?? .regular }
@@ -197,6 +198,7 @@ private struct AppearanceSettings: View {
                             .frame(width: 52, alignment: .trailing)
                     }
                 }
+                Toggle("Show folder size next to its name", isOn: $showFolderSize)
                 Toggle("Show hidden files", isOn: $showHidden)
                 Caption("For new windows. The eye button in the toolbar switches the current one. Panes you resized by hand keep their size.")
             }

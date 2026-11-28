@@ -65,6 +65,16 @@ final class PaneState {
         watchFolderSizes()
     }
 
+    /// Total size of what the pane lists, once every folder and package in it is measured.
+    var totalSize: Int64? {
+        var total: Int64 = 0
+        for item in items {
+            guard let size = item.size ?? folderSizes[item.url] else { return nil }
+            total += size
+        }
+        return total
+    }
+
     var title: String {
         url.path == "/" ? (FileManager.default.displayName(atPath: "/")) : FileManager.default.displayName(atPath: url.path)
     }
