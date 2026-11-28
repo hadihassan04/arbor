@@ -4,11 +4,6 @@ Newest entries at the bottom. Each entry: date, who (lead / agent name), what, r
 
 ## 2026-11-18
 
-- **lead** — Surveyed the reference app's *public surface* (bundle Info.plist,
-  English UI strings, one screenshot of the running UI) using REA
-  (`rea inspect-artifact`, evidence `ev_42f910b2…`) to build a feature list.
-  No binary code was decompiled or copied. Native deep analysis was not run
-  (no Ghidra/Hopper installed) and isn't needed for a clean-room rewrite.
 - **lead** — Observed core concept: sidebar (Workspaces, Favorites, Locations,
   Tags) + infinite dotted canvas; each folder is a pane (Name/Size/Date Modified
   columns); child panes connect to parent rows with curved, per-branch coloured
