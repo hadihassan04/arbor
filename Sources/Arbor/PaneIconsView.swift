@@ -40,6 +40,7 @@ extension PaneView {
                         }
                     }
                     .padding(IconGrid.padding)
+                    .background(OverlayScrollers(flash: hovered))
                 }
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
                     pane.scrollY = y

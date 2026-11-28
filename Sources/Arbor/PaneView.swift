@@ -12,6 +12,8 @@ struct PaneView: View {
     /// Folder row currently under a drag, or the pane itself while a drag hovers its background.
     @ViewState var dropRow: URL?
     @ViewState private var paneDropTargeted = false
+    /// The pointer is over the pane: its overlay scroll bars fade in (see OverlayScrollers).
+    @ViewState var hovered = false
 
     var isActive: Bool { model.activePane == pane.id }
     private var accent: Color { model.color(of: pane.id) }
@@ -34,6 +36,7 @@ struct PaneView: View {
                               lineWidth: paneDropTargeted ? 4 : isActive ? 2.5 : 1.5)
         )
         .shadow(color: .black.opacity(isActive ? 0.22 : 0.12), radius: 3, y: 1)
+        .onHover { hovered = $0 }
         .simultaneousGesture(TapGesture().onEnded { model.activePane = pane.id })
         .contextMenu { PaneMenu(model: model, pane: pane) }
         .onDrop(of: [.fileURL], delegate: FileDropDelegate(destination: pane.url) { paneDropTargeted = $0 })
@@ -147,6 +150,7 @@ struct PaneView: View {
                     }
                 }
                 .padding(.bottom, 4)
+                .background(OverlayScrollers(flash: hovered))
             }
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
                 pane.scrollY = y
