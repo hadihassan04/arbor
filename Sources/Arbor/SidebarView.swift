@@ -10,6 +10,8 @@ struct SidebarLocation: Identifiable, Hashable {
     let symbol: String
     /// External, removable and network volumes: shown with an Eject button.
     var ejectable = false
+    /// A favorite the user added (can be removed again).
+    var userAdded = false
 }
 
 enum SidebarSources {
@@ -31,7 +33,17 @@ enum SidebarSources {
             }
         }
         out.append(SidebarLocation(url: URL(fileURLWithPath: "/Applications"), title: "Applications", symbol: "square.grid.2x2"))
+        let builtIn = Set(out.map(\.url.standardizedFileURL))
+        for path in userFavoritePaths() {
+            let u = URL(fileURLWithPath: path).standardizedFileURL
+            guard !builtIn.contains(u) else { continue }
+            out.append(SidebarLocation(url: u, title: fm.displayName(atPath: u.path), symbol: "folder", userAdded: true))
+        }
         return out
+    }
+
+    static func userFavoritePaths() -> [String] {
+        AppSettings.string(.favoritePaths, default: "").split(separator: "\n").map(String.init)
     }
 
     static func locations() -> [SidebarLocation] {
@@ -65,6 +77,26 @@ final class SidebarStore {
     static let shared = SidebarStore()
 
     private(set) var favorites = SidebarSources.favorites()
+
+    func isFavorite(_ url: URL) -> Bool {
+        let u = url.standardizedFileURL
+        return favorites.contains { $0.url.standardizedFileURL == u }
+    }
+
+    func addFavorite(_ url: URL) {
+        guard !isFavorite(url) else { return }
+        saveFavorites(SidebarSources.userFavoritePaths() + [url.standardizedFileURL.path])
+    }
+
+    func removeFavorite(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        saveFavorites(SidebarSources.userFavoritePaths().filter { $0 != path })
+    }
+
+    private func saveFavorites(_ paths: [String]) {
+        UserDefaults.standard.set(paths.joined(separator: "\n"), forKey: AppSettings.Key.favoritePaths.rawValue)
+        favorites = SidebarSources.favorites()
+    }
     private(set) var locations = SidebarSources.locations()
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
@@ -169,6 +201,10 @@ struct SidebarView: View {
             }
             Button("Open in Finder") { FileOps.openInFinder(loc.url) }
             Button("Copy Path") { FileOps.copyPaths([loc.url]) }
+            if loc.userAdded {
+                Divider()
+                Button("Remove from Favorites") { store.removeFavorite(loc.url) }
+            }
             if let eject {
                 Divider()
                 Button("Eject \u{201C}\(loc.title)\u{201D}", action: eject)

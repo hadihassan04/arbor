@@ -13,6 +13,7 @@ enum AppSettings {
         case openInFinderInstead
         case folderClickReplaces    // plain click on a folder replaces the pane's other branches
         case showBranchLines
+        case favoritePaths          // folders the user added to Favorites, newline-separated
         // Appearance
         case paneWidth
         case rowDensity             // RowDensity.rawValue

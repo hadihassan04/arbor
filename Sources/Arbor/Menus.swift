@@ -41,6 +41,7 @@ struct ItemMenu: View {
         Button("Move to Trash") { FileOps.trash(targets) { pane.reload() } }
         Divider()
         if item.isFolder {
+            FavoriteToggle(url: item.url)
             Button("Open in Finder") { FileOps.openInFinder(item.url) }
         }
         Button("Show in Finder") { FileOps.reveal(targets) }
@@ -59,6 +60,8 @@ struct PaneMenu: View {
             .disabled(!FileClipboard.canPaste)
         Button("Refresh") { pane.reload() }
         Divider()
+        FavoriteToggle(url: pane.url)
+        Divider()
         Button("Enclosing Folder") { model.goUp(pane.id) }
         Button("Open in Finder") { FileOps.openInFinder(pane.url) }
         Button("Show in Finder") { FileOps.reveal([pane.url]) }
@@ -69,6 +72,20 @@ struct PaneMenu: View {
         }
         Divider()
         Button("Close Pane") { model.close(pane.id) }
+    }
+}
+
+/// "Add to Favorites" / "Remove from Favorites" for a folder (built-in favorites can't be removed).
+struct FavoriteToggle: View {
+    let url: URL
+    private let store = SidebarStore.shared
+
+    var body: some View {
+        if let fav = store.favorites.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) {
+            if fav.userAdded { Button("Remove from Favorites") { store.removeFavorite(url) } }
+        } else {
+            Button("Add to Favorites") { store.addFavorite(url) }
+        }
     }
 }
 
