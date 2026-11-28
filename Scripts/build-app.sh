@@ -30,7 +30,17 @@ fi
 SDKVER="$(xcrun --show-sdk-version)"
 vtool -set-build-version macos 15.0 "$SDKVER" -replace -output "$APP/Contents/MacOS/Arbor" "$APP/Contents/MacOS/Arbor"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-[ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
+# The icon is an Icon Composer document (Resources/AppIcon.icon): actool turns it into Assets.car,
+# which macOS 26 draws with Liquid Glass in light, dark, clear and tinted, plus an AppIcon.icns
+# for older systems. actool ships with Xcode; without it the prebuilt Night .icns is used.
+if xcrun --find actool >/dev/null 2>&1; then
+  xcrun actool Resources/AppIcon.icon --compile "$APP/Contents/Resources" --platform macosx \
+    --minimum-deployment-target 15.0 --app-icon AppIcon \
+    --output-partial-info-plist "build/icon-partial.plist" >/dev/null
+else
+  echo "actool not found (needs Xcode): using the static Resources/AppIcon.icns"
+  cp Resources/AppIcon.icns "$APP/Contents/Resources/"
+fi
 # Sign with a stable identity when available so macOS privacy grants (Full Disk
 # Access, folder access) survive rebuilds; ad-hoc signatures change every build.
 # Override with ARBOR_SIGN_IDENTITY="Developer ID Application: …" or "-" for ad-hoc.

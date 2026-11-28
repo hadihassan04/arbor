@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Regenerates Resources/AppIcon.icns (Night, the default) and
-# Resources/AppIcon-Daylight-1024.png (light-mode artwork, kept for a future
-# Icon Composer .icon that switches with the system appearance).
+# Regenerates Resources/AppIcon.icns (Night) and Resources/AppIcon-Daylight-1024.png.
+# The app's real icon is the Icon Composer document Resources/AppIcon.icon, compiled by
+# build-app.sh; this .icns is the fallback when actool (Xcode) isn't available and the
+# icon shown on the DMG.
 # Usage: Scripts/make-icon.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."

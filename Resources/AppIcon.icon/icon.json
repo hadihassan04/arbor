@@ -1,0 +1,48 @@
+{
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [
+          "srgb:0.98431,0.98824,0.99216,1.00000",
+          "srgb:0.90196,0.91373,0.93333,1.00000"
+        ],
+        "orientation" : { "start" : { "x" : 0.5, "y" : 0 }, "stop" : { "x" : 0.5, "y" : 1 } }
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "linear-gradient" : [
+          "srgb:0.14510,0.15686,0.18824,1.00000",
+          "srgb:0.08627,0.09412,0.10980,1.00000"
+        ],
+        "orientation" : { "start" : { "x" : 0.5, "y" : 0 }, "stop" : { "x" : 0.5, "y" : 1 } }
+      }
+    }
+  ],
+  "groups" : [
+    {
+      "name" : "Panes",
+      "layers" : [
+        { "name" : "Root pane", "image-name" : "root-pane.svg", "glass" : true },
+        { "name" : "Magenta pane", "image-name" : "magenta-pane.svg", "glass" : true },
+        { "name" : "Teal pane", "image-name" : "teal-pane.svg", "glass" : true }
+      ],
+      "shadow" : { "kind" : "layer-color", "opacity" : 0.5 },
+      "translucency" : { "enabled" : true, "value" : 0.25 },
+      "specular" : true
+    },
+    {
+      "name" : "Branches",
+      "layers" : [
+        { "name" : "Magenta branch", "image-name" : "magenta-branch.svg", "glass" : true },
+        { "name" : "Teal branch", "image-name" : "teal-branch.svg", "glass" : true }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.35 },
+      "translucency" : { "enabled" : true, "value" : 0.2 }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [ "macOS" ]
+  }
+}
