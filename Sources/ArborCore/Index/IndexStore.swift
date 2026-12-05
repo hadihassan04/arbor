@@ -153,6 +153,9 @@ public actor IndexStore {
                 name_lc, content='entries', content_rowid='id', tokenize='unicode61', prefix='2 3');
             """)
         }
+        // `UPDATE OF name_lc` fires whenever the upsert sets name_lc, changed or not; the WHEN
+        // clause keeps a re-crawl from rewriting the name index for every unchanged row.
+        // Recreated on open so existing databases get it too.
         try exec(h, """
         CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
             INSERT INTO entries_fts(rowid, name_lc) VALUES (new.id, new.name_lc);
@@ -160,7 +163,9 @@ public actor IndexStore {
         CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
             INSERT INTO entries_fts(entries_fts, rowid, name_lc) VALUES ('delete', old.id, old.name_lc);
         END;
-        CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE OF name_lc ON entries BEGIN
+        DROP TRIGGER IF EXISTS entries_au;
+        CREATE TRIGGER entries_au AFTER UPDATE OF name_lc ON entries
+        WHEN old.name_lc IS NOT new.name_lc BEGIN
             INSERT INTO entries_fts(entries_fts, rowid, name_lc) VALUES ('delete', old.id, old.name_lc);
             INSERT INTO entries_fts(rowid, name_lc) VALUES (new.id, new.name_lc);
         END;
