@@ -17,8 +17,10 @@ struct SidebarLocation: Identifiable, Hashable {
 enum SidebarSources {
     static func favorites() -> [SidebarLocation] {
         let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser
-        var out = [SidebarLocation(url: home, title: fm.displayName(atPath: home.path), symbol: "house")]
+        func place(_ u: URL, _ symbol: String, userAdded: Bool = false) -> SidebarLocation {
+            SidebarLocation(url: u, title: fm.displayName(atPath: u.path), symbol: symbol, userAdded: userAdded)
+        }
+        var out = [place(fm.homeDirectoryForCurrentUser, "house")]
         let dirs: [(FileManager.SearchPathDirectory, String)] = [
             (.desktopDirectory, "menubar.dock.rectangle"),
             (.documentDirectory, "doc"),
@@ -29,7 +31,7 @@ enum SidebarSources {
         ]
         for (d, symbol) in dirs {
             if let u = fm.urls(for: d, in: .userDomainMask).first, fm.fileExists(atPath: u.path) {
-                out.append(SidebarLocation(url: u, title: fm.displayName(atPath: u.path), symbol: symbol))
+                out.append(place(u, symbol))
             }
         }
         out.append(SidebarLocation(url: URL(fileURLWithPath: "/Applications"), title: "Applications", symbol: "square.grid.2x2"))
@@ -37,19 +39,20 @@ enum SidebarSources {
         for path in userFavoritePaths() {
             let u = URL(fileURLWithPath: path).standardizedFileURL
             guard !builtIn.contains(u) else { continue }
-            out.append(SidebarLocation(url: u, title: fm.displayName(atPath: u.path), symbol: "folder", userAdded: true))
+            out.append(place(u, "folder", userAdded: true))
         }
         return out
     }
 
     static func userFavoritePaths() -> [String] {
-        AppSettings.string(.favoritePaths, default: "").split(separator: "\n").map(String.init)
+        AppSettings.paths(.favoritePaths)
     }
 
     static func locations() -> [SidebarLocation] {
         let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
         var out: [SidebarLocation] = []
-        let icloud = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+        let icloud = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
         if fm.fileExists(atPath: icloud.path) {
             out.append(SidebarLocation(url: icloud, title: "iCloud Drive", symbol: "icloud"))
         }
@@ -64,7 +67,7 @@ enum SidebarSources {
                 && ((values?.volumeIsEjectable ?? false) || (values?.volumeIsRemovable ?? false) || !(values?.volumeIsInternal ?? true))
             out.append(SidebarLocation(url: v, title: name, symbol: symbol, ejectable: ejectable))
         }
-        let trash = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
+        let trash = home.appendingPathComponent(".Trash")
         out.append(SidebarLocation(url: trash, title: "Trash", symbol: "trash"))
         return out
     }
@@ -77,6 +80,8 @@ final class SidebarStore {
     static let shared = SidebarStore()
 
     private(set) var favorites = SidebarSources.favorites()
+    private(set) var locations = SidebarSources.locations()
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     func isFavorite(_ url: URL) -> Bool {
         let u = url.standardizedFileURL
@@ -97,8 +102,6 @@ final class SidebarStore {
         UserDefaults.standard.set(paths.joined(separator: "\n"), forKey: AppSettings.Key.favoritePaths.rawValue)
         favorites = SidebarSources.favorites()
     }
-    private(set) var locations = SidebarSources.locations()
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     private init() {
         let center = NSWorkspace.shared.notificationCenter
@@ -244,7 +247,8 @@ struct SidebarRow: View {
                     .truncationMode(secondary ? .tail : .middle)
                 Spacer(minLength: 4)
                 if let onClose, hovered || isCurrent {
-                    SidebarCloseButton(action: onClose)
+                    SidebarIconButton(symbol: "xmark", help: "Close this folder and the panes opened from it", action: onClose)
+                        .accessibilityLabel("Close")
                         .transition(.opacity)
                 }
                 if let onEject {
@@ -283,16 +287,6 @@ struct SidebarRowStyle: ButtonStyle {
         if pressed { return Color.primary.opacity(0.13) }
         if hovered { return Color.primary.opacity(0.065) }
         return .clear
-    }
-}
-
-/// Small close button with its own hover circle.
-private struct SidebarCloseButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        SidebarIconButton(symbol: "xmark", help: "Close this folder and the panes opened from it", action: action)
-            .accessibilityLabel("Close")
     }
 }
 

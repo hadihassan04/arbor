@@ -152,14 +152,15 @@ struct ArborCommands: Commands {
             Button("Arrange Automatically") {
                 if let size { withAnimation(.smooth) { model?.arrangeAutomatically(in: size) } }
             }
-                .keyboardShortcut("l", modifiers: [.command, .option])
-                .disabled(model?.isManuallyArranged != true)
+            .keyboardShortcut("l", modifiers: [.command, .option])
+            .disabled(model?.isManuallyArranged != true)
             Divider()
             Button("Filter Active Pane") { model?.active?.isFilterVisible.toggle() }
                 .keyboardShortcut("f", modifiers: [.command, .option])
             Button("Toggle Preview Pane") {
-                if let m = model, let p = m.active { m.togglePreview(for: p) }
-                else if let m = model, let id = m.activePane, m.previews[id] != nil { m.close(id) }
+                guard let m = model else { return }
+                if let p = m.active { m.togglePreview(for: p) }
+                else if let id = m.activePane, m.previews[id] != nil { m.close(id) }
             }
             .disabled(model?.activePane == nil)
             Button("Refresh") { model?.active?.reload() }.keyboardShortcut("r", modifiers: .command)

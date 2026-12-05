@@ -57,8 +57,7 @@ final class FreeSpace {
     func bytes(at url: URL) -> Int64? {
         let key = url.path
         refreshIfStale(key: key)
-        if let known = bytesByFolder[key] { return known }
-        return latest
+        return bytesByFolder[key] ?? latest
     }
 
     private func refreshIfStale(key: String) {
