@@ -102,7 +102,10 @@ final class SearchController {
         let service = service!
         let roots = Self.roots
         crawlTask = Task { [weak self] in
-            if let stats = try? await service.stats(), stats.entryCount > 0 {
+            let stats = try? await service.stats()
+            // A restart may have replaced this crawl while it waited.
+            guard !Task.isCancelled else { return }
+            if let stats, stats.entryCount > 0 {
                 self?.state = .ready(entries: stats.entryCount) // searchable while we refresh
             } else {
                 self?.state = .indexing(scanned: 0)
@@ -115,6 +118,7 @@ final class SearchController {
                 lastUpdate = Date()
                 if p.isDone {
                     let count = (try? await service.stats().entryCount) ?? p.scanned
+                    guard !Task.isCancelled else { return }
                     self?.state = .ready(entries: count)
                 } else if case .ready = self?.state {
                     // Keep showing "ready" during a refresh crawl over an existing index.

@@ -86,6 +86,10 @@ public actor IndexStore {
             sqlite3_close(handle)
             throw IndexError.sqlite(code: rc, message: msg)
         }
+        // Wait for another connection's write instead of failing at once with SQLITE_BUSY:
+        // when indexing restarts, the old service can still be finishing a batch, and a
+        // crawl whose writes fail would then prune rows it never re-stamped.
+        sqlite3_busy_timeout(h, 5000)
         do {
             self.usesTrigram = try Self.setUpSchema(h)
         } catch {
@@ -371,10 +375,12 @@ public actor IndexStore {
         return try query(sql, binds) { s in
             let path = String(cString: sqlite3_column_text(s, 0))
             let name = String(cString: sqlite3_column_text(s, 1))
+            let isDir = sqlite3_column_int(s, 2) != 0
             return FileItem(
-                url: URL(fileURLWithPath: path),
+                // Passing isDirectory saves URL a stat per result to find out.
+                url: URL(fileURLWithPath: path, isDirectory: isDir),
                 name: name,
-                isDirectory: sqlite3_column_int(s, 2) != 0,
+                isDirectory: isDir,
                 isPackage: sqlite3_column_int(s, 3) != 0,
                 isHidden: name.hasPrefix("."),
                 size: sqlite3_column_type(s, 4) == SQLITE_NULL ? nil : sqlite3_column_int64(s, 4),

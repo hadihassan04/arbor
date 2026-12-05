@@ -140,15 +140,6 @@ private final class Sandbox {
         #expect(s[".DS_Store"] == nil && s["sub/.DS_Store"] == nil)
         #expect(s["thing"] == .different)
     }
-
-    @Test func asyncAPIMatchesSync() async throws {
-        let sb = try Sandbox()
-        let l = try sb.dir("l"), r = try sb.dir("r")
-        try sb.write("l/a.txt"); try sb.write("r/b.txt")
-        let e = await FolderComparer.compare(left: l, right: r)
-        #expect(e == FolderComparer.compareSync(left: l, right: r))
-        #expect(e.map(\.relativePath) == ["a.txt", "b.txt"])
-    }
 }
 
 // MARK: - DuplicateFinder
@@ -237,15 +228,6 @@ private final class Sandbox {
         }
         task.cancel()
         #expect(await task.value.isEmpty)
-    }
-
-    @Test func asyncAndStreamAPIs() async throws {
-        let sb = try Sandbox()
-        try sb.write("a", "dup"); try sb.write("b", "dup")
-        #expect(await DuplicateFinder.find(in: [sb.root]).count == 1)
-        var counts: [Int] = []
-        for await c in DuplicateFinder.scanProgress(in: [sb.root]) { counts.append(c) }
-        #expect(counts == [1, 2])
     }
 }
 

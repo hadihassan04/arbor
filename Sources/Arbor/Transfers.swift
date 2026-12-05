@@ -252,6 +252,13 @@ enum FileTransferEngine {
                 guard let raw else { return COPYFILE_CONTINUE }
                 let c = Unmanaged<CopyContext>.fromOpaque(raw).takeUnretainedValue()
                 if c.flag.isCancelled { return COPYFILE_QUIT }
+                // A recursive copy that skips an item it can't read or write still returns 0,
+                // so a move would delete a source that wasn't fully copied. Note the first such
+                // error (extended attributes excepted: some volumes can't store them) and keep
+                // going, so the rest still copies; `copy` throws once copyfile returns.
+                if stage == COPYFILE_ERR, what != COPYFILE_COPY_XATTR, c.failure == 0 {
+                    c.failure = errno == 0 ? EIO : errno
+                }
                 if what == COPYFILE_COPY_DATA, stage == COPYFILE_PROGRESS {
                     var copied: off_t = 0
                     copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &copied)
@@ -273,6 +280,7 @@ enum FileTransferEngine {
                 if flag.isCancelled { throw CancellationError() }
                 throw TransferError.posix(src.lastPathComponent, code)
             }
+            if ctx.failure != 0 { throw TransferError.posix(src.lastPathComponent, ctx.failure) }
         }
     }
 
@@ -281,6 +289,8 @@ enum FileTransferEngine {
         let progress: (Int64) -> Void
         var finished: Int64 = 0
         var current: Int64 = 0
+        /// errno of the first item copyfile reported as failed, or 0.
+        var failure: Int32 = 0
         init(flag: CancelFlag, progress: @escaping (Int64) -> Void) {
             self.flag = flag
             self.progress = progress

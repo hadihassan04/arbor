@@ -95,21 +95,33 @@ final class PaneState {
     private func watch() {
         watcher?.stop()
         watcher = FolderWatcher(url: url) { [weak self] in
-            Task { @MainActor in self?.reload() }
+            Task { @MainActor in self?.load(showsProgress: false) }
         }
     }
 
-    func reload() {
-        isLoading = true
+    /// Numbers each load, so a slow load that finishes after a newer one can't overwrite it.
+    @ObservationIgnored private var issuedLoad = 0
+    @ObservationIgnored private var appliedLoad = 0
+
+    func reload() { load(showsProgress: true) }
+
+    /// Lists the folder again. The watcher's reloads don't set `isLoading`: the current
+    /// listing stays correct until the new one arrives, and flipping the flag on every
+    /// change in a busy folder would re-render the pane twice per event.
+    private func load(showsProgress: Bool) {
+        issuedLoad &+= 1
+        let generation = issuedLoad
+        if showsProgress { isLoading = true }
         let target = url, hidden = showHidden
         Task {
-            do {
-                let loaded = try await DirectoryLoader.load(target, showHidden: hidden)
-                guard target == self.url else { return }
-                self.apply(loaded, error: nil)
-            } catch {
-                guard target == self.url else { return }
-                self.apply([], error: error.localizedDescription)
+            let result: Result<[FileItem], Error>
+            do { result = .success(try await DirectoryLoader.load(target, showHidden: hidden)) }
+            catch { result = .failure(error) }
+            guard target == self.url, hidden == self.showHidden, generation > self.appliedLoad else { return }
+            self.appliedLoad = generation
+            switch result {
+            case .success(let loaded): self.apply(loaded, error: nil, isLatest: generation == self.issuedLoad)
+            case .failure(let error): self.apply([], error: error.localizedDescription, isLatest: generation == self.issuedLoad)
             }
         }
     }
@@ -117,11 +129,11 @@ final class PaneState {
     /// Stores a finished load. The folder watcher reloads on every change in the folder, and
     /// most reloads return the same listing: skipping those keeps the pane, its branch
     /// lines and the canvas layout from re-rendering for nothing.
-    private func apply(_ loaded: [FileItem], error newError: String?) {
+    private func apply(_ loaded: [FileItem], error newError: String?, isLatest: Bool) {
         let changed = loaded != items
         if changed { items = loaded }
         if error != newError { error = newError }
-        isLoading = false
+        if isLatest, isLoading { isLoading = false }
         if changed { recompute(); refreshFolderSizes() }
     }
 

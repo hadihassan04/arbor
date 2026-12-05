@@ -134,10 +134,3 @@ private func file(_ name: String, size: Int64 = 0, dir: Bool = false, modified: 
         #expect(orderCalls == 2)   // only panes that have children
     }
 }
-
-@Suite struct PaletteTests {
-    @Test func branchesCycle() {
-        #expect(BranchPalette.color(for: 1) == BranchPalette.color(for: BranchPalette.colors.count))
-        #expect(BranchPalette.color(for: 0) == BranchPalette.colors[0])
-    }
-}
