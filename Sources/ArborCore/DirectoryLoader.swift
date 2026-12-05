@@ -1,13 +1,7 @@
 import Foundation
 
-/// Lists folder contents off the main thread.
+/// Lists folder contents (call off the main thread).
 public enum DirectoryLoader {
-    public static func load(_ folder: URL, showHidden: Bool = false) async throws -> [FileItem] {
-        try await Task.detached(priority: .userInitiated) {
-            try loadSync(folder, showHidden: showHidden)
-        }.value
-    }
-
     public static func loadSync(_ folder: URL, showHidden: Bool = false) throws -> [FileItem] {
         var options: FileManager.DirectoryEnumerationOptions = []
         if !showHidden { options.insert(.skipsHiddenFiles) }
@@ -16,6 +10,7 @@ public enum DirectoryLoader {
             includingPropertiesForKeys: FileItem.resourceKeys,
             options: options
         )
-        return urls.compactMap { try? FileItem(url: $0) }
+        var kinds: [String: String] = [:]
+        return urls.compactMap { try? FileItem(url: $0, kinds: &kinds) }
     }
 }

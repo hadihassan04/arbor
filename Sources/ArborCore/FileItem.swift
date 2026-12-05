@@ -48,16 +48,25 @@ public struct FileItem: Identifiable, Hashable, Sendable {
 }
 
 extension FileItem {
-    /// Prefetched by `DirectoryLoader` for every entry, so list only what `init(url:)` reads.
+    /// Prefetched by `DirectoryLoader` for every entry. The Kind text isn't among them: it is the
+    /// slow one (a Launch Services lookup per file), so `init(url:kinds:)` reads it only when needed.
     static let resourceKeys: [URLResourceKey] = [
-        .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey,
+        .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey, .isRegularFileKey,
         .fileSizeKey,
-        .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey,
+        .contentModificationDateKey, .creationDateKey,
     ]
     private static let resourceKeySet = Set(resourceKeys)
 
     /// Reads metadata for a URL. Missing values stay `nil`.
     public init(url: URL) throws {
+        var kinds: [String: String] = [:]
+        try self.init(url: url, kinds: &kinds)
+    }
+
+    /// `kinds` caches the Kind of plain files by extension while one folder is listed: it comes
+    /// from the extension alone (checked on 100,000+ files), and looking it up per file is most
+    /// of the time it takes to list a big folder.
+    init(url: URL, kinds: inout [String: String]) throws {
         let v = try url.resourceValues(forKeys: Self.resourceKeySet)
         let isLink = v.isSymbolicLink ?? false
         // For symlinks, describe the target (folder-ness, package-ness, size)
@@ -67,6 +76,14 @@ extension FileItem {
             t = r
         }
         let isDir = t.isDirectory ?? false
+        let ext = url.pathExtension
+        let kind: String?
+        if v.isRegularFile == true, !isLink, !ext.isEmpty, let known = kinds[ext] {
+            kind = known
+        } else {
+            kind = (try? url.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription
+            if v.isRegularFile == true, !isLink, !ext.isEmpty, let kind { kinds[ext] = kind }
+        }
         self.init(
             url: url,
             isDirectory: isDir,
@@ -76,7 +93,7 @@ extension FileItem {
             size: isDir ? nil : Int64(t.fileSize ?? 0),
             dateModified: v.contentModificationDate,
             dateCreated: v.creationDate,
-            kind: v.localizedTypeDescription
+            kind: kind
         )
     }
 }
