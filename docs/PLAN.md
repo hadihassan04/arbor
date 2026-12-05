@@ -18,7 +18,6 @@ Sources/ArborCore        pure, testable logic (no SwiftUI)
   IconGrid               pane view modes, icon grid geometry + arrow-key steps
   TreeLayout, BranchPalette
   WorkspaceSnapshot      Codable workspaces/session (graph, pane state, manual offsets)
-  FolderComparer, DuplicateFinder, BatchRenamer   (engines; UI pending)
   Index/                 IndexStore (SQLite FTS), Indexer, FileWatcher (FSEvents),
                          SearchQuery, IndexService
 Sources/Arbor            the app (SwiftUI + AppKit)
@@ -45,7 +44,6 @@ Tests/ArborCoreTests     swift-testing (83 tests)
 - [x] Workspaces (save/restore, last session), Settings window
 - [x] Background index (SQLite FTS + FSEvents) and toolbar search with results panel
 - [x] arbor:// URL scheme, Services "Open in Arbor", default folder viewer option
-- [x] Core engines (logic only): folder compare, duplicate finder, batch rename
 - [x] Draggable panes (with subtree; ⌥ alone), Arrange Automatically, saved offsets
 - [x] Pane views: list or icon grid (app-wide), Quick Look thumbnails (async, cached,
       cancelled off-screen), adjustable size, saved in workspaces

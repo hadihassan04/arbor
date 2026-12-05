@@ -83,8 +83,6 @@ final class TransferManager {
 
     private(set) var transfers: [Transfer] = []
 
-    var hasActive: Bool { transfers.contains { !$0.isDone } }
-
     func clearFinished() { transfers.removeAll { $0.isDone } }
     func remove(_ t: Transfer) { transfers.removeAll { $0.id == t.id } }
 

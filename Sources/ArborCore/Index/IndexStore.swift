@@ -293,11 +293,6 @@ public actor IndexStore {
                 [.text(root), .double(date.timeIntervalSince1970)])
     }
 
-    /// Forgets a root and removes all of its entries.
-    public func removeRoot(_ root: String) throws {
-        try remove(path: root)
-        try run("DELETE FROM roots WHERE path = ?", [.text(root)])
-    }
 
     // MARK: Stats
 
