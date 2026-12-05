@@ -1,12 +1,28 @@
 # Arbor
 
-A free, open-source macOS file manager built on an **infinite canvas**.
-Every folder you open becomes a pane, linked to the folder it came from by a
-coloured branch line, so your browsing path stays visible as a graph.
+Arbor, a canvas file manager for Mac.
 
-Native Swift + SwiftUI, macOS 15+. MIT licensed.
+Each folder you open gets its own pane on a canvas, joined by a coloured line to the
+folder you opened it from. Every folder you've visited stays on screen, laid out as a
+tree, and you can drag files between any of them.
 
-Website and download: https://arbor.hadi.to (source in the private repo `hadihassan04/arbor-site`).
+- **No back button needed.** A folder opens to the right of the one it came from, and
+  the folders before it stay where they are.
+- **As many panes as you open.** Dual-pane file managers give you two fixed panels;
+  Arbor gives you one pane per folder and arranges them for you.
+- **Previews next to the folder.** Images, PDFs, audio, video, text and code open in a
+  pane beside the file's folder.
+- **Your layout, saved.** Move and resize panes, save the arrangement as a workspace,
+  and pick up your last session at launch.
+- **Search by name, type, size or date.** A background index of your home folder stays
+  current as files change.
+- **Works alongside Finder.** Use it for the folders you're working in, or set it as the
+  default folder viewer.
+
+Free and open source (MIT). Written in Swift for macOS 15 and later, with no account.
+The only network request is the update check against GitHub.
+
+Download: https://arbor.hadi.to (site source is in the private repo `hadihassan04/arbor-site`).
 
 ## Build (no Xcode needed)
 
