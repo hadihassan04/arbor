@@ -32,6 +32,9 @@ final class AccessGuide {
     @ObservationIgnored private var hasAppeared = false
     @ObservationIgnored private var flights = 0
     @ObservationIgnored private var settingsFrame: NSRect?
+    @ObservationIgnored private var settingsWindow: CGWindowID?
+    @ObservationIgnored private var settingsPID: pid_t?
+    @ObservationIgnored private var lastScan: CFTimeInterval = 0
     @ObservationIgnored private var settingsStableSince: CFTimeInterval = 0
     @ObservationIgnored private var panelStableSince: CFTimeInterval = 0
     @ObservationIgnored private var awaySince: CFTimeInterval?
@@ -71,9 +74,13 @@ final class AccessGuide {
         startedAt = CACurrentMediaTime()
         lastDemo = startedAt
         makePanel()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in
+        settingsWindow = nil; settingsPID = nil; lastScan = 0
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
             MainActor.assumeIsolated { AccessGuide.shared.tick() }
         }
+        t.tolerance = 0.005
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     func stop() {
@@ -114,8 +121,7 @@ final class AccessGuide {
         }
         guard phase != .granted else { return }
 
-        let settingsApp = NSRunningApplication.runningApplications(withBundleIdentifier: Self.settingsID).first
-        let frame = settingsApp.flatMap { Self.mainWindowFrame(pid: $0.processIdentifier) }
+        let frame = trackedSettingsFrame(now)
         if frame != settingsFrame { settingsFrame = frame; settingsStableSince = now }
 
         if !hasAppeared {
@@ -125,7 +131,7 @@ final class AccessGuide {
             return
         }
         // Settings quit: nothing left to drag into.
-        if settingsApp == nil { stop(); return }
+        if settingsPID == nil { stop(); return }
         // Never move the panel under a flight or the user's drag.
         guard flights == 0, phase != .dragging else { return }
 
@@ -167,20 +173,43 @@ final class AccessGuide {
         }
     }
 
-    /// The System Settings window, from the window list (bounds need no extra permission).
-    private static func mainWindowFrame(pid: pid_t) -> NSRect? {
+    /// The System Settings window's frame. The full window list is scanned only to find the
+    /// window (at most twice a second); after that each tick asks about that one window,
+    /// which is cheap enough to follow the window smoothly as it is dragged.
+    private func trackedSettingsFrame(_ now: CFTimeInterval) -> NSRect? {
+        if let id = settingsWindow, let frame = Self.frame(ofWindow: id) { return frame }
+        settingsWindow = nil
+        guard now - lastScan > 0.5 else { return nil }
+        lastScan = now
+        settingsPID = NSRunningApplication.runningApplications(withBundleIdentifier: Self.settingsID).first?.processIdentifier
+        guard let pid = settingsPID else { return nil }
+        settingsWindow = Self.mainWindow(pid: pid)
+        return settingsWindow.flatMap(Self.frame(ofWindow:))
+    }
+
+    private static func mainWindow(pid: pid_t) -> CGWindowID? {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]] else { return nil }
-        var best: CGRect?
+        var best: (id: CGWindowID, area: CGFloat)?
         for w in list {
             guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid,
                   (w[kCGWindowLayer as String] as? Int) == 0,
+                  let id = w[kCGWindowNumber as String] as? CGWindowID,
                   let dict = w[kCGWindowBounds as String] as? NSDictionary,
                   let r = CGRect(dictionaryRepresentation: dict),
                   r.width > 300, r.height > 200 else { continue }
-            if best.map({ r.width * r.height > $0.width * $0.height }) ?? true { best = r }
+            if r.width * r.height > best?.area ?? 0 { best = (id, r.width * r.height) }
         }
-        guard let r = best, let primary = NSScreen.screens.first else { return nil }
+        return best?.id
+    }
+
+    /// One window's frame in screen coordinates, or nil once it is closed, minimized or hidden.
+    private static func frame(ofWindow id: CGWindowID) -> NSRect? {
+        guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]])?.first,
+              info[kCGWindowIsOnscreen as String] as? Bool == true,
+              let dict = info[kCGWindowBounds as String] as? NSDictionary,
+              let r = CGRect(dictionaryRepresentation: dict),
+              let primary = NSScreen.screens.first else { return nil }
         // Window-list coordinates start at the top-left of the primary display.
         return NSRect(x: r.minX, y: primary.frame.maxY - r.maxY, width: r.width, height: r.height)
     }
@@ -329,7 +358,7 @@ final class IconFlight {
     /// Puts the icon over `rect` and lifts it off.
     init(liftingFrom rect: NSRect) {
         scale = rect.width / Self.base
-        window = Self.overlay()
+        window = Self.overlay(covering: rect.insetBy(dx: -60, dy: -60))
         build(ghostHand: false)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         mover.position = local(NSPoint(x: rect.midX, y: rect.midY))
@@ -354,7 +383,19 @@ final class IconFlight {
 
     /// Carries the icon to `dest` and sets it down there.
     func land(on dest: NSRect, duration: CFTimeInterval = 0.7, completion: @escaping @MainActor () -> Void) {
-        let p0 = mover.presentation()?.position ?? mover.position
+        // The overlay only covers the lifted icon so far; grow it to cover the whole path
+        // (plus the arc's rise), keeping the icon where it is on screen.
+        let old = window.frame
+        let area = old.union(dest.insetBy(dx: -60, dy: -60)).insetBy(dx: 0, dy: -110)
+        let shift = CGPoint(x: old.minX - area.minX, y: old.minY - area.minY)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        window.setFrame(area, display: false)
+        mover.removeAnimation(forKey: "lift")
+        icon.removeAnimation(forKey: "lift")
+        mover.position = CGPoint(x: mover.position.x + shift.x, y: mover.position.y + shift.y)
+        CATransaction.commit()
+
+        let p0 = mover.position
         let p1 = local(NSPoint(x: dest.midX, y: dest.midY))
         let endScale = dest.width / Self.base
         let lift = min(110, max(36, hypot(p1.x - p0.x, p1.y - p0.y) * 0.22))
@@ -399,13 +440,14 @@ final class IconFlight {
 
     /// A faint copy with a hand cursor: grab, glide, sink into the list, fade.
     static func demonstrate(from: NSRect, to: NSRect, completion: @escaping @MainActor () -> Void) {
-        let f = IconFlight(ghostAt: from)
+        let area = from.union(to).insetBy(dx: -70, dy: -70)
+        let f = IconFlight(ghostAt: from, area: area)
         f.playDemo(to: to, completion: completion)
     }
 
-    private init(ghostAt rect: NSRect) {
+    private init(ghostAt rect: NSRect, area: NSRect) {
         scale = rect.width / Self.base
-        window = Self.overlay()
+        window = Self.overlay(covering: area)
         build(ghostHand: true)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         mover.position = local(NSPoint(x: rect.midX, y: rect.midY))
@@ -465,8 +507,9 @@ final class IconFlight {
 
     // MARK: Parts
 
-    private static func overlay() -> NSPanel {
-        let area = NSScreen.screens.reduce(NSRect.null) { $0.union($1.frame) }
+    /// A click-through window just big enough for the motion: a full-screen transparent
+    /// window would make the window server composite the whole screen every frame.
+    private static func overlay(covering area: NSRect) -> NSPanel {
         let w = NSPanel(contentRect: area, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         w.isOpaque = false
         w.backgroundColor = .clear
@@ -477,6 +520,7 @@ final class IconFlight {
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         let root = NSView(frame: NSRect(origin: .zero, size: area.size))
         root.wantsLayer = true
+        root.autoresizingMask = [.width, .height]
         w.contentView = root
         w.setFrame(area, display: false)
         return w
@@ -494,6 +538,10 @@ final class IconFlight {
         icon.shadowColor = NSColor.black.cgColor
         icon.shadowOffset = CGSize(width: 0, height: -8)
         icon.shadowOpacity = 0
+        // macOS icons fill about 80% of their canvas as a rounded square.
+        let inset = side * 0.1
+        icon.shadowPath = CGPath(roundedRect: icon.bounds.insetBy(dx: inset, dy: inset),
+                                 cornerWidth: side * 0.18, cornerHeight: side * 0.18, transform: nil)
         mover.addSublayer(icon)
         if ghostHand {
             let hand = NSCursor.closedHand.image
@@ -597,10 +645,8 @@ struct AccessGuideSidecar: View {
 /// toward the list.
 private struct DraggableAppIcon: View {
     private let guide = AccessGuide.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
-    private var inviting: Bool { guide.phase == .waiting && guide.iconLanded && !reduceMotion }
 
     var body: some View {
         ZStack {
@@ -610,7 +656,6 @@ private struct DraggableAppIcon: View {
                 .foregroundStyle(.tertiary)
                 .opacity(guide.phase == .dragging ? 1 : 0)
 
-            if inviting { PulseRing() }
 
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
@@ -642,22 +687,6 @@ private struct DraggableAppIcon: View {
             }
         }
         .help("Drag into the Full Disk Access list")
-    }
-}
-
-/// A soft ring that keeps expanding out of the icon.
-private struct PulseRing: View {
-    @State private var expanded = false
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .stroke(Color.accentColor, lineWidth: 2)
-            .frame(width: 66, height: 66)
-            .scaleEffect(expanded ? 1.35 : 0.95)
-            .opacity(expanded ? 0 : 0.7)
-            .onAppear {
-                withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { expanded = true }
-            }
     }
 }
 
