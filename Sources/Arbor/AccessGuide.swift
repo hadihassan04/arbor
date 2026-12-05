@@ -18,7 +18,7 @@ final class AccessGuide {
     /// False while the opening flight is still carrying the icon into the panel.
     private(set) var iconLanded = true
     /// Which side of the panel the System Settings window is on.
-    private(set) var listSide: Edge = .top
+    private(set) var listSide: Edge = .leading
 
     @ObservationIgnored let slot = ScreenRectProbe()
     @ObservationIgnored private var panel: SidecarPanel?
@@ -31,6 +31,10 @@ final class AccessGuide {
     @ObservationIgnored private var hasAppeared = false
     @ObservationIgnored private var flights = 0
     @ObservationIgnored private var settingsFrame: NSRect?
+    @ObservationIgnored private var settingsStableSince: CFTimeInterval = 0
+    @ObservationIgnored private var panelStableSince: CFTimeInterval = 0
+    @ObservationIgnored private var awaySince: CFTimeInterval?
+    @ObservationIgnored private var size = NSSize(width: 440, height: 170)
 
     private static let settingsID = "com.apple.systempreferences"
     private static let margin: CGFloat = 20   // transparent edge around the card, for its shadow
@@ -108,31 +112,45 @@ final class AccessGuide {
         guard phase != .granted else { return }
 
         let settingsApp = NSRunningApplication.runningApplications(withBundleIdentifier: Self.settingsID).first
-        settingsFrame = settingsApp.flatMap { Self.mainWindowFrame(pid: $0.processIdentifier) }
+        let frame = settingsApp.flatMap { Self.mainWindowFrame(pid: $0.processIdentifier) }
+        if frame != settingsFrame { settingsFrame = frame; settingsStableSince = now }
 
         if !hasAppeared {
-            if let frame = settingsFrame { appear(beside: frame) }
-            else if now - startedAt > 4 { appear(beside: nil) }
+            // Settings animates and resizes while it opens on the pane: wait until it holds still.
+            if let frame, now - settingsStableSince > 0.3 { appear(beside: frame) }
+            else if now - startedAt > 5 { appear(beside: frame) }
             return
         }
         // Settings quit: nothing left to drag into.
         if settingsApp == nil { stop(); return }
-        guard flights == 0 || phase == .dragging else { return }
+        // Never move the panel under a flight or the user's drag.
+        guard flights == 0, phase != .dragging else { return }
 
-        let settingsFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.settingsID
-        guard let frame = settingsFrame, settingsFront || phase == .dragging else {
+        guard let frame, !userLeftSettings(now) else {
             if panel.isVisible { panel.orderOut(nil) }
             return
         }
-        let (target, side) = placement(beside: frame)
-        if listSide != side { listSide = side }
-        if panel.frame != target { panel.setFrame(target, display: true) }
-        if !panel.isVisible { panel.alphaValue = 1; panel.orderFrontRegardless() }
+        let target = placement(beside: frame, keepingSide: true)
+        if panel.frame.origin != target.origin {
+            panel.setFrameOrigin(target.origin)
+            panelStableSince = now
+        }
+        if !panel.isVisible { panel.alphaValue = 1; panel.orderFrontRegardless(); panelStableSince = now }
 
-        if phase == .waiting, !Self.reduceMotion, now - lastDemo > 3.4 {
+        if phase == .waiting, !Self.reduceMotion, now - lastDemo > 3.6, now - panelStableSince > 0.8 {
             lastDemo = now
             demonstrateDrag(into: frame)
         }
+    }
+
+    /// True once another regular app (Arbor included) has been in front for a moment.
+    /// System prompts, such as the password sheet after a drop, don't count.
+    private func userLeftSettings(_ now: CFTimeInterval) -> Bool {
+        let front = NSWorkspace.shared.frontmostApplication
+        let away = front.map { $0.bundleIdentifier != Self.settingsID && $0.activationPolicy == .regular } ?? false
+        guard away else { awaySince = nil; return false }
+        if awaySince == nil { awaySince = now }
+        return now - (awaySince ?? now) > 0.25
     }
 
     private func didGrant() {
@@ -164,35 +182,37 @@ final class AccessGuide {
         return NSRect(x: r.minX, y: primary.frame.maxY - r.maxY, width: r.width, height: r.height)
     }
 
-    /// Below the Settings window when there is room, else beside it, else over its bottom edge.
-    private func placement(beside win: NSRect) -> (NSRect, Edge) {
-        let size = panelSize()
-        let m = Self.margin, gap: CGFloat = 10
+    /// Beside the Settings window, lined up with its top edge (Settings keeps its top-left
+    /// corner when it resizes between panes), on the right if it fits, else the left, else
+    /// below. Once chosen, the side sticks while it still fits, so the panel never flips.
+    private func placement(beside win: NSRect, keepingSide: Bool) -> NSRect {
+        let m = Self.margin, gap: CGFloat = 12
         let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: win.midX, y: win.midY)) } ?? NSScreen.main
-        let vis = screen?.visibleFrame ?? win.insetBy(dx: -2000, dy: -2000)
+        let vis = screen?.visibleFrame ?? win.insetBy(dx: -4000, dy: -4000)
+        let y = min(max(win.maxY - size.height + m - 52, vis.minY - m), vis.maxY + m - size.height)
 
-        func clampX(_ x: CGFloat) -> CGFloat { min(max(x, vis.minX - m), vis.maxX + m - size.width) }
-        func clampY(_ y: CGFloat) -> CGFloat { min(max(y, vis.minY - m), vis.maxY + m - size.height) }
-
-        let belowY = win.minY - gap - size.height + m
-        if belowY >= vis.minY - m {
-            return (NSRect(x: clampX(win.midX - size.width / 2), y: belowY, width: size.width, height: size.height), .top)
+        func frame(_ side: Edge) -> NSRect? {
+            switch side {
+            case .leading:   // panel on the right, list to its left
+                let x = win.maxX + gap - m
+                return x + size.width <= vis.maxX + m ? NSRect(x: x, y: y, width: size.width, height: size.height) : nil
+            case .trailing:  // panel on the left
+                let x = win.minX - gap - size.width + m
+                return x >= vis.minX - m ? NSRect(x: x, y: y, width: size.width, height: size.height) : nil
+            default:         // below, or over the window's bottom edge when nothing else fits
+                let x = min(max(win.midX - size.width / 2, vis.minX - m), vis.maxX + m - size.width)
+                let below = win.minY - gap - size.height + m
+                return NSRect(x: x, y: below >= vis.minY - m ? below : win.minY + 16 - m, width: size.width, height: size.height)
+            }
         }
-        let besideY = clampY(win.midY - size.height / 2)
-        let rightX = win.maxX + gap - m
-        if rightX + size.width <= vis.maxX + m {
-            return (NSRect(x: rightX, y: besideY, width: size.width, height: size.height), .leading)
+        if keepingSide, let f = frame(listSide) { return f }
+        for side in [Edge.leading, .trailing, .top] {
+            if let f = frame(side) {
+                if listSide != side { listSide = side }
+                return f
+            }
         }
-        let leftX = win.minX - gap - size.width + m
-        if leftX >= vis.minX - m {
-            return (NSRect(x: leftX, y: besideY, width: size.width, height: size.height), .trailing)
-        }
-        return (NSRect(x: clampX(win.midX - size.width / 2), y: clampY(win.minY + 16 - m),
-                       width: size.width, height: size.height), .top)
-    }
-
-    private func panelSize() -> NSSize {
-        hosting?.fittingSize ?? NSSize(width: 420, height: 160)
+        return frame(.top)!
     }
 
     // MARK: Panel
@@ -200,7 +220,8 @@ final class AccessGuide {
     private func makePanel() {
         let host = NSHostingView(rootView: AccessGuideSidecar())
         host.sizingOptions = []
-        let size = host.fittingSize
+        // Measured once: the card keeps the same size in every phase, so the panel never resizes.
+        size = host.fittingSize
         let p = SidecarPanel(contentRect: NSRect(origin: .zero, size: size),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.contentView = host
@@ -222,14 +243,13 @@ final class AccessGuide {
         hasAppeared = true
         let frame: NSRect
         if let win {
-            let (f, side) = placement(beside: win)
-            frame = f; listSide = side
+            frame = placement(beside: win, keepingSide: false)
         } else {
-            let size = panelSize()
             let vis = NSScreen.main?.visibleFrame ?? .zero
             frame = NSRect(x: vis.midX - size.width / 2, y: vis.minY + vis.height * 0.25, width: size.width, height: size.height)
         }
         panel.setFrame(frame, display: false)
+        panelStableSince = CACurrentMediaTime()
         panel.orderFrontRegardless()
         panel.contentView?.layoutSubtreeIfNeeded()
 
@@ -242,12 +262,12 @@ final class AccessGuide {
                 return
             }
             iconLanded = false
-            fadeIn(panel, delay: 0.3)
+            fadeIn(panel, delay: 0.25)
             flights += 1
             IconFlight.run(from: source, to: dest, duration: 0.85) { [self] in
+                withAnimation(.spring(duration: 0.3, bounce: 0.3)) { iconLanded = true }
                 flights -= 1
-                withAnimation(.spring(duration: 0.3, bounce: 0.4)) { iconLanded = true }
-                lastDemo = CACurrentMediaTime() - 2.2   // first demo soon after landing
+                lastDemo = CACurrentMediaTime() - 2.4   // first demo soon after landing
             }
         }
     }
@@ -298,6 +318,8 @@ enum IconFlight {
         root.wantsLayer = true
         w.contentView = root
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         let scale = w.backingScaleFactor
         let size = to.size
         let icon = CALayer()
@@ -367,6 +389,7 @@ enum IconFlight {
         group.isRemovedOnCompletion = false
         if ghost { mover.opacity = 0 }
         mover.add(group, forKey: "flight")
+        CATransaction.commit()
 
         w.orderFrontRegardless()
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
@@ -389,12 +412,11 @@ struct AccessGuideSidecar: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
                         .font(.title3.weight(.semibold))
-                        .contentTransition(.opacity)
+                        .lineLimit(1)
                     Text(detail)
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .contentTransition(.opacity)
+                        .lineLimit(2, reservesSpace: true)
                 }
                 .animation(.easeInOut(duration: 0.2), value: guide.phase)
                 Spacer(minLength: 0)
@@ -420,8 +442,8 @@ struct AccessGuideSidecar: View {
 
     private var listDirection: String {
         switch guide.listSide {
-        case .leading: "on the left"
-        case .trailing: "on the right"
+        case .leading: "to the left"
+        case .trailing: "to the right"
         default: "above"
         }
     }
@@ -437,8 +459,8 @@ struct AccessGuideSidecar: View {
 
     private var detail: String {
         switch guide.phase {
-        case .waiting: "Drag Arbor’s icon onto the Full Disk Access list \(listDirection). That’s all it takes."
-        case .dragging: "Let go anywhere over the list of apps \(listDirection)."
+        case .waiting: "Drag Arbor’s icon onto the list of apps \(listDirection)."
+        case .dragging: "Let go anywhere over the list of apps."
         case .dropped: "If macOS asks you to quit and reopen Arbor, click Quit & Reopen."
         case .granted: "Arbor can now open and search every folder."
         }
@@ -484,7 +506,6 @@ private struct DraggableAppIcon: View {
                 .background(ScreenRectReader(probe: guide.slot))
                 .opacity(guide.iconLanded && guide.phase != .dragging ? 1 : 0)
                 .scaleEffect(hovering && guide.phase != .granted ? 1.08 : 1)
-                .modifier(Nudge(active: inviting && !hovering, side: guide.listSide))
                 .overlay(alignment: .bottomTrailing) {
                     if guide.phase == .granted {
                         Image(systemName: "checkmark.circle.fill")
@@ -524,30 +545,6 @@ private struct PulseRing: View {
             .onAppear {
                 withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { expanded = true }
             }
-    }
-}
-
-/// Every couple of seconds the icon hops toward the list.
-private struct Nudge: ViewModifier {
-    let active: Bool
-    let side: Edge
-
-    func body(content: Content) -> some View {
-        if active {
-            content.keyframeAnimator(initialValue: CGFloat(0), repeating: true) { view, d in
-                switch side {
-                case .leading: view.offset(x: -d)
-                case .trailing: view.offset(x: d)
-                default: view.offset(y: -d)
-                }
-            } keyframes: { _ in
-                LinearKeyframe(0, duration: 1.6)
-                CubicKeyframe(9, duration: 0.22)
-                SpringKeyframe(0, duration: 0.7, spring: .bouncy)
-            }
-        } else {
-            content
-        }
     }
 }
 

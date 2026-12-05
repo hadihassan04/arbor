@@ -147,11 +147,6 @@ final class AccessGate {
         if isOpen { work() } else { waiters.append(work) }
     }
 
-    func continueWithout() {
-        UserDefaults.standard.set(true, forKey: Self.continueKey)
-        open()
-    }
-
     func refresh() {
         granted = FullDiskAccess.isGranted
         if granted { open() }
@@ -174,60 +169,49 @@ final class AccessGate {
     }
 }
 
-/// First-launch sheet: one decision about file access.
+/// First-launch sheet: one button that starts the guided grant (see AccessGuide).
 struct AccessWelcomeSheet: View {
     let gate = AccessGate.shared
     private let guide = AccessGuide.shared
     @State private var iconProbe = ScreenRectProbe()
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
-                .frame(width: 80, height: 80)
+                .frame(width: 96, height: 96)
                 .background(ScreenRectReader(probe: iconProbe))
-                // The icon has flown off to System Settings; leave its outline behind.
+                // The icon has flown off to System Settings; leave a faint copy behind.
                 .opacity(guide.isActive ? 0.25 : 1)
                 .animation(.easeInOut(duration: 0.3), value: guide.isActive)
             Text("Let Arbor see all your files").font(.title2.bold())
-            Text("macOS asks separately before an app can open Desktop, Documents, Downloads, cloud drives and other protected places. Turn on Full Disk Access once and Arbor can browse and search everything without those prompts.")
+            Text("Turn on Full Disk Access so Arbor can open Desktop, Documents, Downloads and cloud drives without asking each time.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Click Grant Access. System Settings opens with Arbor’s icon next to it.", systemImage: "1.circle")
-                Label("Drag the icon into the list.", systemImage: "2.circle")
-                Label("If macOS offers Quit & Reopen, click it.", systemImage: "3.circle")
+
+            Button { guide.start(from: iconProbe.screenRect) } label: {
+                Text(guide.isActive ? "Show Me Again" : "Grant Access").frame(minWidth: 160)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .padding(.top, 6)
 
             if guide.isActive {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("Waiting for access…").font(.callout).foregroundStyle(.secondary)
-                }
-                .transition(.opacity)
-            }
-
-            HStack {
-                Button("Continue Without") { guide.stop(); gate.continueWithout() }
-                    .help("Arbor will skip protected folders in the index; macOS asks when you open one")
-                Spacer()
-                if guide.isActive {
+                    Text("Waiting for access…").foregroundStyle(.secondary)
                     Button("Relaunch Arbor") { FullDiskAccess.relaunch() }
+                        .buttonStyle(.link)
                         .help("Already turned it on? macOS applies it when Arbor reopens")
                 }
-                Button(guide.isActive ? "Show Again" : "Grant Access") {
-                    AccessGuide.shared.start(from: iconProbe.screenRect)
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
+                .font(.callout)
+                .transition(.opacity)
             }
         }
-        .padding(24)
-        .frame(width: 560)
+        .padding(28)
+        .frame(width: 420)
         .animation(.easeInOut(duration: 0.2), value: guide.isActive)
         .onAppear { gate.startPolling() }
         .interactiveDismissDisabled()
