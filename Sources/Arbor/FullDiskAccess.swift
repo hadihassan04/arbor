@@ -44,10 +44,6 @@ enum FullDiskAccess {
         NSWorkspace.shared.open(settingsURL)
     }
 
-    /// Reveals the running app bundle so it can be dragged into the Full Disk Access list.
-    static func revealApp() {
-        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-    }
 }
 
 /// Dismissible banner over the canvas until Full Disk Access is granted.
@@ -94,24 +90,20 @@ struct PrivacySettings: View {
 
     var body: some View {
         Form {
-            Section("Full Disk Access") {
-                LabeledContent("Status") {
-                    Label(granted ? "Granted" : "Not granted",
-                          systemImage: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(granted ? .green : .orange)
+            Section {
+                LabeledContent("Full Disk Access") {
+                    if granted {
+                        Label("On", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        Button("Grant Access\u{2026}") { AccessGuide.shared.start(from: buttonProbe.screenRect) }
+                            .background(ScreenRectReader(probe: buttonProbe))
+                    }
                 }
-                Text("Without it, macOS asks separately for Desktop, Documents, Downloads, cloud drives and other apps' data, and some folders can't be opened at all. With it, Arbor can browse and index everything.")
+                Text("Lets Arbor open and search Desktop, Documents, Downloads and cloud drives without asking each time.")
                     .font(.callout).foregroundStyle(.secondary)
-                HStack {
-                    Button("Grant Access…") { AccessGuide.shared.start(from: buttonProbe.screenRect) }
-                        .background(ScreenRectReader(probe: buttonProbe))
-                        .disabled(granted)
-                    Button("Show Arbor in Finder") { FullDiskAccess.revealApp() }
-                    Button("Check Again") { granted = FullDiskAccess.isGranted }
+                if !granted {
+                    Toggle("Remind me in the main window", isOn: Binding(get: { !bannerDismissed }, set: { bannerDismissed = !$0 }))
                 }
-                Text("Grant Access opens System Settings with Arbor’s icon beside it: drag the icon into the list. macOS may ask you to quit and reopen Arbor.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("Show reminder banner", isOn: Binding(get: { !bannerDismissed }, set: { bannerDismissed = !$0 }))
             }
         }
         .formStyle(.grouped)
