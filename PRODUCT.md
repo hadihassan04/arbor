@@ -35,7 +35,6 @@ The folder graph on a canvas: opened folders stay on screen as connected panes (
 - Panes: list or icon grid (one app-wide choice), sort, per-pane filter language, previews (images, PDF, media, text, Quick Look).
 - Files: drag and drop with Finder, transfers, Quick Look, rename, trash, Open With, keyboard navigation.
 - Search: background index and results panel.
-- Engines built but without UI yet: folder compare, duplicate finder, batch rename.
 - Toolchain constraint: `@State` is replaced by `@ViewState` (SwiftUI macro plugin ships only with Xcode).
 
 ## Brand Commitments

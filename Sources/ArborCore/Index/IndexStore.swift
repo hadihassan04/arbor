@@ -86,6 +86,10 @@ public actor IndexStore {
             sqlite3_close(handle)
             throw IndexError.sqlite(code: rc, message: msg)
         }
+        // Wait for another connection's write instead of failing at once with SQLITE_BUSY:
+        // when indexing restarts, the old service can still be finishing a batch, and a
+        // crawl whose writes fail would then prune rows it never re-stamped.
+        sqlite3_busy_timeout(h, 5000)
         do {
             self.usesTrigram = try Self.setUpSchema(h)
         } catch {
@@ -149,6 +153,9 @@ public actor IndexStore {
                 name_lc, content='entries', content_rowid='id', tokenize='unicode61', prefix='2 3');
             """)
         }
+        // `UPDATE OF name_lc` fires whenever the upsert sets name_lc, changed or not; the WHEN
+        // clause keeps a re-crawl from rewriting the name index for every unchanged row.
+        // Recreated on open so existing databases get it too.
         try exec(h, """
         CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
             INSERT INTO entries_fts(rowid, name_lc) VALUES (new.id, new.name_lc);
@@ -156,7 +163,9 @@ public actor IndexStore {
         CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
             INSERT INTO entries_fts(entries_fts, rowid, name_lc) VALUES ('delete', old.id, old.name_lc);
         END;
-        CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE OF name_lc ON entries BEGIN
+        DROP TRIGGER IF EXISTS entries_au;
+        CREATE TRIGGER entries_au AFTER UPDATE OF name_lc ON entries
+        WHEN old.name_lc IS NOT new.name_lc BEGIN
             INSERT INTO entries_fts(entries_fts, rowid, name_lc) VALUES ('delete', old.id, old.name_lc);
             INSERT INTO entries_fts(rowid, name_lc) VALUES (new.id, new.name_lc);
         END;
@@ -289,11 +298,6 @@ public actor IndexStore {
                 [.text(root), .double(date.timeIntervalSince1970)])
     }
 
-    /// Forgets a root and removes all of its entries.
-    public func removeRoot(_ root: String) throws {
-        try remove(path: root)
-        try run("DELETE FROM roots WHERE path = ?", [.text(root)])
-    }
 
     // MARK: Stats
 
@@ -371,10 +375,12 @@ public actor IndexStore {
         return try query(sql, binds) { s in
             let path = String(cString: sqlite3_column_text(s, 0))
             let name = String(cString: sqlite3_column_text(s, 1))
+            let isDir = sqlite3_column_int(s, 2) != 0
             return FileItem(
-                url: URL(fileURLWithPath: path),
+                // Passing isDirectory saves URL a stat per result to find out.
+                url: URL(fileURLWithPath: path, isDirectory: isDir),
                 name: name,
-                isDirectory: sqlite3_column_int(s, 2) != 0,
+                isDirectory: isDir,
                 isPackage: sqlite3_column_int(s, 3) != 0,
                 isHidden: name.hasPrefix("."),
                 size: sqlite3_column_type(s, 4) == SQLITE_NULL ? nil : sqlite3_column_int64(s, 4),

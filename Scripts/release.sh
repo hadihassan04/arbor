@@ -33,7 +33,8 @@ OUT="build/release"; rm -rf "$OUT"; mkdir -p "$OUT"
 cp "build/Arbor-$VERSION.dmg" "$OUT/Arbor.dmg"
 cp "$ZIP" "$OUT/"
 
-git push origin HEAD
+# In CI the commit is already on the remote (and HEAD is detached).
+[ -n "${CI:-}" ] || git push origin HEAD
 if [ -n "$NOTES" ]; then NOTE_ARGS=(--notes-file "$NOTES"); else NOTE_ARGS=(--generate-notes); fi
 gh release create "$TAG" "$OUT/Arbor-$VERSION.zip" "$OUT/Arbor.dmg" \
   --target "$(git rev-parse HEAD)" --title "Arbor $VERSION" "${NOTE_ARGS[@]}"

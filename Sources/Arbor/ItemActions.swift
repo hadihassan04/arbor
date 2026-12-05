@@ -89,6 +89,9 @@ extension FileOps {
 }
 
 enum Ditto {
+    /// Written once by the reader before `drained.leave()`, read after `drained.wait()`.
+    private final class StderrBox: @unchecked Sendable { var data = Data() }
+
     /// Runs /usr/bin/ditto synchronously (call off the main thread); removes `output` if cancelled.
     static func run(_ args: [String], output: URL, flag: CancelFlag) throws {
         let p = Process()
@@ -97,17 +100,28 @@ enum Ditto {
         let err = Pipe()
         p.standardError = err
         try p.run()
+        // Read stderr while ditto runs: it writes a line per unreadable file, and once the
+        // pipe's buffer (64 KB) fills, ditto blocks on the write and never exits.
+        let stderr = StderrBox()
+        let drained = DispatchGroup()
+        drained.enter()
+        DispatchQueue.global(qos: .utility).async {
+            stderr.data = err.fileHandleForReading.readDataToEndOfFile()
+            drained.leave()
+        }
         while p.isRunning {
             if flag.isCancelled {
                 p.terminate()
                 p.waitUntilExit()
+                drained.wait()
                 try? FileManager.default.removeItem(at: output)
                 return
             }
             Thread.sleep(forTimeInterval: 0.05)
         }
+        drained.wait()
         guard p.terminationStatus != 0 else { return }
-        let msg = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+        let msg = String(data: stderr.data, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         throw NSError(domain: "Arbor", code: Int(p.terminationStatus), userInfo: [
             NSLocalizedDescriptionKey: msg.isEmpty ? "Compressing failed." : msg,

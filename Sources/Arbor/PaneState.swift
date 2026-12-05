@@ -7,11 +7,11 @@ import Observation
 final class PaneState {
     let id: PaneID
     private(set) var url: URL
-    private(set) var items: [FileItem] = []
+    private(set) var items: [FileItem] = [] { didSet { sortedItems = nil } }
     private(set) var isLoading = false
     private(set) var error: String?
 
-    var sort = FileSortOrder() { didSet { recompute() } }
+    var sort = FileSortOrder() { didSet { sortedItems = nil; recompute() } }
     var filterText = "" { didSet { recompute() } }
     var showHidden = false { didSet { if oldValue != showHidden { reload() } } }
     var selection: Set<URL> = []
@@ -47,12 +47,16 @@ final class PaneState {
     /// Position of each visible item, rebuilt with `visibleItems`. Makes `index(of:)` O(1):
     /// it runs for every branch line on every frame and inside the child-ordering sort.
     private var visibleIndex: [URL: Int] = [:]
+    /// `items` in sort order, kept between filter keystrokes: sorting a 10,000-item folder
+    /// takes ~80 ms, and filtering a sorted list gives the same order as sorting a filtered
+    /// one (the sort is stable). Dropped when the items, the sort or the sizes it uses change.
+    @ObservationIgnored private var sortedItems: [FileItem]?
 
     /// Keeps the listing in sync with the disk. Released (and its fd closed) with the pane.
     @ObservationIgnored private var watcher: FolderWatcher?
 
     /// Measured sizes of the folders and packages in this pane (see FolderSizes.swift).
-    var folderSizes: [URL: Int64] = [:]
+    var folderSizes: [URL: Int64] = [:] { didSet { if sort.key == .size { sortedItems = nil } } }
     @ObservationIgnored var sizeJob = SizeJob()
     @ObservationIgnored var sizeWatcher: FileWatcher?
 
@@ -95,21 +99,49 @@ final class PaneState {
     private func watch() {
         watcher?.stop()
         watcher = FolderWatcher(url: url) { [weak self] in
-            Task { @MainActor in self?.reload() }
+            Task { @MainActor in self?.load(showsProgress: false) }
         }
     }
 
-    func reload() {
-        isLoading = true
-        let target = url, hidden = showHidden
+    /// A folder's contents, and the same items sorted by `order` (using `sizes`) off the main thread.
+    private struct Listing: Sendable {
+        let items: [FileItem]
+        let sorted: [FileItem]
+        let order: FileSortOrder
+        let sizes: [URL: Int64]
+    }
+
+    /// Numbers each load, so a slow load that finishes after a newer one can't overwrite it.
+    @ObservationIgnored private var issuedLoad = 0
+    @ObservationIgnored private var appliedLoad = 0
+
+    func reload() { load(showsProgress: true) }
+
+    /// Lists the folder again. The watcher's reloads don't set `isLoading`: the current
+    /// listing stays correct until the new one arrives, and flipping the flag on every
+    /// change in a busy folder would re-render the pane twice per event.
+    private func load(showsProgress: Bool) {
+        issuedLoad &+= 1
+        let generation = issuedLoad
+        if showsProgress { isLoading = true }
+        let target = url, hidden = showHidden, order = sort, sizes = folderSizes
         Task {
-            do {
-                let loaded = try await DirectoryLoader.load(target, showHidden: hidden)
-                guard target == self.url else { return }
-                self.apply(loaded, error: nil)
-            } catch {
-                guard target == self.url else { return }
-                self.apply([], error: error.localizedDescription)
+            // Sorting a big folder takes tens of milliseconds, so it happens off the main
+            // thread with the listing. `apply` uses it only if the sort still matches.
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<Listing, Error> in
+                Result {
+                    let loaded = try DirectoryLoader.loadSync(target, showHidden: hidden)
+                    return Listing(items: loaded, sorted: order.sorted(loaded) { $0.size ?? sizes[$0.url] },
+                                   order: order, sizes: sizes)
+                }
+            }.value
+            guard target == self.url, hidden == self.showHidden, generation > self.appliedLoad else { return }
+            self.appliedLoad = generation
+            switch result {
+            case .success(let listing): self.apply(listing, error: nil, isLatest: generation == self.issuedLoad)
+            case .failure(let error):
+                self.apply(Listing(items: [], sorted: [], order: order, sizes: sizes),
+                           error: error.localizedDescription, isLatest: generation == self.issuedLoad)
             }
         }
     }
@@ -117,11 +149,14 @@ final class PaneState {
     /// Stores a finished load. The folder watcher reloads on every change in the folder, and
     /// most reloads return the same listing: skipping those keeps the pane, its branch
     /// lines and the canvas layout from re-rendering for nothing.
-    private func apply(_ loaded: [FileItem], error newError: String?) {
-        let changed = loaded != items
-        if changed { items = loaded }
+    private func apply(_ listing: Listing, error newError: String?, isLatest: Bool) {
+        let changed = listing.items != items
+        if changed {
+            items = listing.items
+            if listing.order == sort, sort.key != .size || listing.sizes == folderSizes { sortedItems = listing.sorted }
+        }
         if error != newError { error = newError }
-        isLoading = false
+        if isLatest, isLoading { isLoading = false }
         if changed { recompute(); refreshFolderSizes() }
     }
 
@@ -130,10 +165,16 @@ final class PaneState {
     }
 
     func recompute() {
+        let all: [FileItem]
+        if let sortedItems {
+            all = sortedItems
+        } else {
+            let sizes = folderSizes
+            all = sort.sorted(items) { $0.size ?? sizes[$0.url] }
+            sortedItems = all
+        }
         let q = FilterQuery(filterText)
-        let filtered = q.isEmpty ? items : items.filter(q.matches)
-        let sizes = folderSizes
-        let sorted = sort.sorted(filtered) { $0.size ?? sizes[$0.url] }
+        let sorted = q.isEmpty ? all : all.filter(q.matches)
         var index = [URL: Int](minimumCapacity: sorted.count)
         for (i, item) in sorted.enumerated() where index[item.url] == nil { index[item.url] = i }
         visibleItems = sorted

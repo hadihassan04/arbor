@@ -9,11 +9,10 @@ What's next for Arbor. Done work is tracked in `docs/PLAN.md` (status) and
 The logic exists and is tested in `ArborCore`; only the UI is missing.
 - [ ] **Compare Folders**: pick two panes → diff view (only left / only right /
       different), copy or move across, optional content checksums
-      (`FolderComparer`)
 - [ ] **Find Duplicates**: scan a pane or root → groups sorted by wasted space,
-      keep one, trash the rest, progress + cancel (`DuplicateFinder`)
+      keep one, trash the rest, progress + cancel
 - [ ] **Batch Rename**: rules editor (replace/regex, prefix/suffix, case,
-      numbering) with live preview and conflict marks (`BatchRenamer`)
+      numbering) with live preview and conflict marks
 
 ### 2. Hands-on QA pass
 Built but not yet exercised by hand:

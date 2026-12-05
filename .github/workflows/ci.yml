@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Build
+        run: swift build
+
+      - name: Test
+        run: swift test
+
+      - name: Assemble universal app
+        run: ARBOR_SIGN_IDENTITY=- Scripts/build-app.sh release --universal
+
+      - name: Verify bundle
+        run: |
+          lipo -archs build/Arbor.app/Contents/MacOS/Arbor
+          codesign --verify --deep --strict build/Arbor.app
+
+      - name: Build DMG (same path a release takes)
+        run: Scripts/make-dmg.sh --skip-build
+
+      - name: Zip app
+        run: ditto -c -k --sequesterRsrc --keepParent build/Arbor.app build/Arbor.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Arbor-${{ github.sha }}
+          path: |
+            build/Arbor.zip
+            build/Arbor-*.dmg
+          retention-days: 14
