@@ -54,6 +54,7 @@ enum FullDiskAccess {
 struct FullDiskAccessBanner: View {
     @AppStorage("fullDiskAccessBannerDismissed") private var dismissed = false
     @ViewState private var granted = FullDiskAccess.isGranted
+    @State private var buttonProbe = ScreenRectProbe()
 
     var body: some View {
         Group {
@@ -67,8 +68,9 @@ struct FullDiskAccessBanner: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
-                    Button("Open Settings…") { FullDiskAccess.openSettings() }
+                    Button("Grant Access…") { AccessGuide.shared.start(from: buttonProbe.screenRect) }
                         .buttonStyle(.borderedProminent)
+                        .background(ScreenRectReader(probe: buttonProbe))
                     Button { dismissed = true } label: { Image(systemName: "xmark") }
                         .buttonStyle(.borderless)
                         .help("Hide (available later in Settings › Privacy)")
@@ -88,6 +90,7 @@ struct FullDiskAccessBanner: View {
 struct PrivacySettings: View {
     @ViewState private var granted = FullDiskAccess.isGranted
     @AppStorage("fullDiskAccessBannerDismissed") private var bannerDismissed = false
+    @State private var buttonProbe = ScreenRectProbe()
 
     var body: some View {
         Form {
@@ -100,11 +103,13 @@ struct PrivacySettings: View {
                 Text("Without it, macOS asks separately for Desktop, Documents, Downloads, cloud drives and other apps' data, and some folders can't be opened at all. With it, Arbor can browse and index everything.")
                     .font(.callout).foregroundStyle(.secondary)
                 HStack {
-                    Button("Open Privacy Settings…") { FullDiskAccess.openSettings() }
+                    Button("Grant Access…") { AccessGuide.shared.start(from: buttonProbe.screenRect) }
+                        .background(ScreenRectReader(probe: buttonProbe))
+                        .disabled(granted)
                     Button("Show Arbor in Finder") { FullDiskAccess.revealApp() }
                     Button("Check Again") { granted = FullDiskAccess.isGranted }
                 }
-                Text("In System Settings › Privacy & Security › Full Disk Access, turn on Arbor (or drag it into the list with +). macOS may ask you to quit and reopen Arbor.")
+                Text("Grant Access opens System Settings with Arbor’s icon beside it: drag the icon into the list. macOS may ask you to quit and reopen Arbor.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Show reminder banner", isOn: Binding(get: { !bannerDismissed }, set: { bannerDismissed = !$0 }))
             }
@@ -172,44 +177,58 @@ final class AccessGate {
 /// First-launch sheet: one decision about file access.
 struct AccessWelcomeSheet: View {
     let gate = AccessGate.shared
+    private let guide = AccessGuide.shared
+    @State private var iconProbe = ScreenRectProbe()
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "lock.open.laptopcomputer").font(.system(size: 44)).foregroundStyle(.tint)
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 80, height: 80)
+                .background(ScreenRectReader(probe: iconProbe))
+                // The icon has flown off to System Settings; leave its outline behind.
+                .opacity(guide.isActive ? 0.25 : 1)
+                .animation(.easeInOut(duration: 0.3), value: guide.isActive)
             Text("Let Arbor see all your files").font(.title2.bold())
             Text("macOS asks separately before an app can open Desktop, Documents, Downloads, cloud drives and other protected places. Turn on Full Disk Access once and Arbor can browse and search everything without those prompts.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 6) {
-                Label("Click “Open Full Disk Access Settings”", systemImage: "1.circle")
-                Label("Turn on Arbor in the list (or add it with +)", systemImage: "2.circle")
-                Label("If macOS offers “Quit & Reopen”, accept it", systemImage: "3.circle")
+                Label("Click Grant Access. System Settings opens with Arbor’s icon next to it.", systemImage: "1.circle")
+                Label("Drag the icon into the list.", systemImage: "2.circle")
+                Label("If macOS offers Quit & Reopen, click it.", systemImage: "3.circle")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
 
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Waiting for access…").font(.callout).foregroundStyle(.secondary)
+            if guide.isActive {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Waiting for access…").font(.callout).foregroundStyle(.secondary)
+                }
+                .transition(.opacity)
             }
 
             HStack {
-                Button("Continue Without") { gate.continueWithout() }
+                Button("Continue Without") { guide.stop(); gate.continueWithout() }
                     .help("Arbor will skip protected folders in the index; macOS asks when you open one")
                 Spacer()
-                Button("Show Arbor in Finder") { FullDiskAccess.revealApp() }
-                Button("Open Full Disk Access Settings") { FullDiskAccess.openSettings() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                if guide.isActive {
+                    Button("Relaunch Arbor") { FullDiskAccess.relaunch() }
+                        .help("Already turned it on? macOS applies it when Arbor reopens")
+                }
+                Button(guide.isActive ? "Show Again" : "Grant Access") {
+                    AccessGuide.shared.start(from: iconProbe.screenRect)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
             }
-            Text("Already turned it on? macOS applies it after a restart of the app.")
-                .font(.caption).foregroundStyle(.secondary)
-            Button("Relaunch Arbor") { FullDiskAccess.relaunch() }.controlSize(.small)
         }
         .padding(24)
         .frame(width: 560)
+        .animation(.easeInOut(duration: 0.2), value: guide.isActive)
         .onAppear { gate.startPolling() }
         .interactiveDismissDisabled()
     }

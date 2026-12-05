@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = services
         SearchController.shared.startIfEnabled()
         NSUpdateDynamicServices()
+        AccessGuide.shared.previewIfRequested()
         Updater.shared.start()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
             MainActor.assumeIsolated { AppRouter.shared.saveSession() }
