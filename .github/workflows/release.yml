@@ -1,0 +1,45 @@
+name: Release
+
+# Publishes a GitHub release (which installed copies pick up through the updater) when a commit on
+# main carries a CFBundleShortVersionString that has no release yet. Can also be run by hand.
+on:
+  push:
+    branches: [main]
+    paths: [Resources/Info.plist]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for an unreleased version
+        id: version
+        run: |
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION is already released; nothing to do."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test
+        if: steps.version.outputs.release == 'true'
+        run: swift test
+
+      - name: Build and publish
+        if: steps.version.outputs.release == 'true'
+        run: Scripts/release.sh
