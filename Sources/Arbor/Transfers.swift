@@ -248,16 +248,18 @@ enum FileTransferEngine {
             let ctx = CopyContext(flag: flag, progress: progress)
             let state = copyfile_state_alloc()
             defer { copyfile_state_free(state) }
-            let callback: copyfile_callback_t = { what, stage, state, _, _, raw in
+            let callback: copyfile_callback_t = { what, stage, state, src, _, raw in
                 guard let raw else { return COPYFILE_CONTINUE }
                 let c = Unmanaged<CopyContext>.fromOpaque(raw).takeUnretainedValue()
                 if c.flag.isCancelled { return COPYFILE_QUIT }
                 // A recursive copy that skips an item it can't read or write still returns 0,
                 // so a move would delete a source that wasn't fully copied. Note the first such
-                // error (extended attributes excepted: some volumes can't store them) and keep
-                // going, so the rest still copies; `copy` throws once copyfile returns.
+                // error and keep going, so the rest still copies; `copy` throws once copyfile
+                // returns. Not counted: extended attributes (some volumes can't store them) and
+                // sockets and FIFOs, which can't be copied at all and were always left behind.
                 if stage == COPYFILE_ERR, what != COPYFILE_COPY_XATTR, c.failure == 0 {
-                    c.failure = errno == 0 ? EIO : errno
+                    let code = errno
+                    if !(src.map(FileTransferEngine.isSocketOrFIFO) ?? false) { c.failure = code == 0 ? EIO : code }
                 }
                 if what == COPYFILE_COPY_DATA, stage == COPYFILE_PROGRESS {
                     var copied: off_t = 0
@@ -282,6 +284,13 @@ enum FileTransferEngine {
             }
             if ctx.failure != 0 { throw TransferError.posix(src.lastPathComponent, ctx.failure) }
         }
+    }
+
+    private static func isSocketOrFIFO(_ path: UnsafePointer<CChar>) -> Bool {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return false }
+        let type = st.st_mode & S_IFMT
+        return type == S_IFSOCK || type == S_IFIFO
     }
 
     private final class CopyContext {
