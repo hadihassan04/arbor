@@ -10,7 +10,6 @@ struct PreviewPaneView: View {
     let preview: PreviewState
 
     private var isActive: Bool { model.activePane == preview.id }
-    private var accent: Color { model.color(of: preview.id) }
     private var isPinned: Bool { model.graph[preview.id]?.isPinned ?? false }
 
     var body: some View {
@@ -21,12 +20,7 @@ struct PreviewPaneView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
         }
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(accent.opacity(isActive ? 1 : 0.55), lineWidth: isActive ? 2.5 : 1.5)
-        )
-        .shadow(color: .black.opacity(isActive ? 0.22 : 0.12), radius: 3, y: 1)
+        .paneCard(accent: model.color(of: preview.id), isActive: isActive)
         .simultaneousGesture(TapGesture().onEnded { model.activatePreview(preview.id) })
         .contextMenu { PreviewMenu(model: model, preview: preview) }
         .background(PaneWindowBridge(model: model))

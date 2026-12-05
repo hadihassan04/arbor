@@ -29,7 +29,7 @@ extension PaneView {
             let grid = IconGrid(width: geo.size.width, thumbnail: pane.thumbnailSize)
             let branches = model.childBranchColors(of: pane.id)
             ScrollViewReader { proxy in
-                ScrollView(.vertical) {
+                followingCursor(proxy) {
                     LazyVGrid(
                         columns: Array(repeating: GridItem(.flexible(), spacing: IconGrid.spacing, alignment: .top),
                                        count: grid.columns),
@@ -40,15 +40,7 @@ extension PaneView {
                         }
                     }
                     .padding(IconGrid.padding)
-                    .background(OverlayScrollers(flash: hovered))
                 }
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
-                    pane.scrollY = y
-                }
-                .onChange(of: pane.cursor) { _, url in
-                    if let url { proxy.scrollTo(url) }
-                }
-                .onAppear { if let url = pane.cursor { proxy.scrollTo(url) } }
             }
         }
     }

@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor
 enum FullDiskAccess {
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
+    static let bannerDismissedKey = "fullDiskAccessBannerDismissed"
 
     /// Probes a file only readable with Full Disk Access. Reading the user's TCC
     /// database fails silently without access (no prompt). Never probe other apps'
@@ -48,7 +49,7 @@ enum FullDiskAccess {
 
 /// Dismissible banner over the canvas until Full Disk Access is granted.
 struct FullDiskAccessBanner: View {
-    @AppStorage("fullDiskAccessBannerDismissed") private var dismissed = false
+    @AppStorage(FullDiskAccess.bannerDismissedKey) private var dismissed = false
     @ViewState private var granted = FullDiskAccess.isGranted
     @State private var buttonProbe = ScreenRectProbe()
 
@@ -76,9 +77,14 @@ struct FullDiskAccessBanner: View {
                 .arborFloatingCard(cornerRadius: 12)
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            granted = FullDiskAccess.isGranted
-        }
+        .onAppActivate { granted = FullDiskAccess.isGranted }
+    }
+}
+
+private extension View {
+    /// Runs `action` each time Arbor becomes the active app (access may have changed meanwhile).
+    func onAppActivate(_ action: @escaping () -> Void) -> some View {
+        onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in action() }
     }
 }
 

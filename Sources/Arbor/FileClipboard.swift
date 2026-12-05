@@ -15,7 +15,12 @@ enum FileClipboard {
     /// Cut items stay dimmed only while they're still on the pasteboard. Another app can
     /// replace it while Arbor is in the background, so check when Arbor comes back.
     static func refreshCutState() {
-        if cutChangeCount != nil, !isCut { cutChangeCount = nil; cutItems.urls = [] }
+        if cutChangeCount != nil, !isCut { forgetCut() }
+    }
+
+    private static func forgetCut() {
+        cutChangeCount = nil
+        cutItems.urls = []
     }
 
     static func copy(_ urls: [URL]) { write(urls, cut: false) }
@@ -72,7 +77,7 @@ enum FileClipboard {
         TransferManager.shared.run(resolved.filter { $0.1 == .move }.map(\.0), kind: .move)
         TransferManager.shared.run(resolved.filter { $0.1 == .copy }.map(\.0) + duplicates, kind: .copy)
         // Cut items are gone from their old place: a second Paste must not try to move them again.
-        if move, isCut { NSPasteboard.general.clearContents(); cutChangeCount = nil; cutItems.urls = [] }
+        if move, isCut { NSPasteboard.general.clearContents(); forgetCut() }
     }
 }
 

@@ -14,11 +14,8 @@ extension FileOps {
     static func applications(toOpen url: URL) -> [URL] {
         let all = NSWorkspace.shared.urlsForApplications(toOpen: url)
         let def = NSWorkspace.shared.urlForApplication(toOpen: url)
-        var seen = Set<String>(), out: [URL] = []
-        for app in [def].compactMap({ $0 }) + all where seen.insert(app.path).inserted {
-            out.append(app)
-        }
-        return out
+        var seen = Set<String>()
+        return ([def].compactMap { $0 } + all).filter { seen.insert($0.path).inserted }
     }
 
     static func open(_ urls: [URL], with app: URL) {

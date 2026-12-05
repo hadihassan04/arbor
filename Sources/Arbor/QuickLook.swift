@@ -166,13 +166,12 @@ extension PaneWindowController: @preconcurrency QLPreviewPanelDataSource, @preco
             default: return false
             }
             KeyboardActions.moveInGrid(pane, model: model, direction, extend: extend)
-            QuickLook.reloadIfVisible()
-            return true
-        }
-        switch event.keyCode {
-        case KeyCode.up: pane.moveSelection(by: -1, extend: extend)
-        case KeyCode.down: pane.moveSelection(by: 1, extend: extend)
-        default: return false
+        } else {
+            switch event.keyCode {
+            case KeyCode.up: pane.moveSelection(by: -1, extend: extend)
+            case KeyCode.down: pane.moveSelection(by: 1, extend: extend)
+            default: return false
+            }
         }
         QuickLook.reloadIfVisible()
         return true

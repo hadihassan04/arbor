@@ -23,7 +23,7 @@ final class AppRouter {
         if !pending.isEmpty {
             let urls = pending
             pending = []
-            urls.forEach { addRoot($0, to: holder.model) }
+            urls.forEach { holder.model.openRoot($0, replacing: false) }
         }
     }
 
@@ -65,18 +65,14 @@ final class AppRouter {
         let folders = urls.compactMap(Self.folder(from:))
         guard !folders.isEmpty else { return }
         if AppSettings.openInFinderInstead {
-            let finder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
-            NSWorkspace.shared.open(folders, withApplicationAt: finder, configuration: NSWorkspace.OpenConfiguration())
+            NSWorkspace.shared.open(folders, withApplicationAt: DefaultFolderHandler.finderURL,
+                                    configuration: NSWorkspace.OpenConfiguration())
             return
         }
         guard let target = frontHolder else { pending += folders; return }
-        folders.forEach { addRoot($0, to: target.model) }
+        folders.forEach { target.model.openRoot($0, replacing: false) }
         NSApp.activate()
         target.window?.makeKeyAndOrderFront(nil)
-    }
-
-    private func addRoot(_ url: URL, to model: CanvasModel) {
-        model.openRoot(url, replacing: false)
     }
 
     static func folder(from url: URL) -> URL? {

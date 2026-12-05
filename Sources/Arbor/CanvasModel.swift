@@ -18,7 +18,7 @@ enum Metrics {
     /// Default width of a pane in icon mode, and the most icon content it grows to by itself.
     static let iconPaneWidth: CGFloat = 540
     static let iconMaxContentHeight: CGFloat = 460
-    /// Branch connector stroke width (CanvasView should use this instead of a literal).
+    /// Branch connector stroke width.
     static var lineWidth: CGFloat { CGFloat(AppSettings.double(.lineWidth, default: 2.5)) }
     static var branchColorsEnabled: Bool { AppSettings.bool(.branchColors, default: true) }
     static var showBranchLines: Bool { AppSettings.bool(.showBranchLines, default: true) }
@@ -66,7 +66,7 @@ final class CanvasModel {
         didSet { panes.values.forEach { $0.showHidden = showHidden } }
     }
 
-    /// Text of the toolbar search field. Stored only; the index engine is wired by the lead.
+    /// Text of the toolbar search field.
     var searchText = ""
     /// Name of the saved workspace this canvas was restored from, if any.
     var workspaceName: String?
@@ -121,8 +121,8 @@ final class CanvasModel {
     /// Folders that no longer exist are dropped (with their subtrees).
     func restore(_ snap: WorkspaceSnapshot) {
         var g = snap.graph
-        for id in g.order where g[id] != nil {
-            if g[id].map({ !FileManager.default.fileExists(atPath: $0.url.path) }) == true { g.close(id) }
+        for id in g.order {
+            if let node = g[id], !FileManager.default.fileExists(atPath: node.url.path) { g.close(id) }
         }
         graph = g
         showHidden = snap.showHidden
@@ -143,7 +143,7 @@ final class CanvasModel {
             p.autoPreview = st.autoPreview
             panes[id] = p
         }
-        zoom = min(max(CGFloat(snap.zoom), Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+        zoom = Self.clampZoom(CGFloat(snap.zoom))
         offset = CGSize(width: snap.offsetX, height: snap.offsetY)
         activePane = snap.activePane.flatMap { graph[$0] != nil ? $0 : nil } ?? graph.roots.first
         workspaceName = snap.name
@@ -169,9 +169,7 @@ final class CanvasModel {
     /// otherwise the folder is added as another root (⌘-click / "Add Root").
     func openRoot(_ url: URL, replacing: Bool) {
         if replacing {
-            graph.removeAll()
-            panes = [:]
-            removeAllPreviews()
+            removeAllPanes()
             manualOffsets = [:]
             customSizes = [:]
             offset = CGSize(width: 40, height: 40)
@@ -213,9 +211,7 @@ final class CanvasModel {
     }
 
     func closeAll() {
-        graph.removeAll()
-        panes = [:]
-        removeAllPreviews()
+        removeAllPanes()
         activePane = nil
     }
 
@@ -267,6 +263,12 @@ final class CanvasModel {
         previewRecency.removeAll { graph[$0] == nil }
     }
 
+    private func removeAllPanes() {
+        graph.removeAll()
+        panes = [:]
+        removeAllPreviews()
+    }
+
     private func removeAllPreviews() {
         previews.values.forEach { $0.teardown() }
         previews = [:]
@@ -304,13 +306,11 @@ final class CanvasModel {
         if let file { openPreview(file.url, from: pane.id) }
     }
 
-    /// Called when a folder pane's selection changes: updates its preview if the
-    /// pane has auto-preview on, or if an unpinned preview is already open.
+    /// Called when a folder pane's selection changes: selecting a single file opens (or
+    /// updates) its preview pane, the same way clicking a folder opens a folder pane.
     func selectionChanged(in pane: PaneState) {
         guard pane.selection.count == 1, let url = pane.selection.first,
               let item = pane.visibleItems.first(where: { $0.url == url }), !item.isFolder else { return }
-        // Selecting a single file opens (or updates) its preview pane, the same way
-        // clicking a folder opens a folder pane.
         openPreview(item.url, from: pane.id)
     }
 
@@ -359,8 +359,7 @@ final class CanvasModel {
 
     func paneSize(_ id: PaneID) -> CGSize {
         _ = settingsRevision
-        if let custom = customSizes[id] { return custom }
-        return defaultPaneSize(id)
+        return customSizes[id] ?? defaultPaneSize(id)
     }
 
     /// Size before any manual resize: folder panes fit their rows (or icon grid, up to a
@@ -591,8 +590,10 @@ final class CanvasModel {
 
     static let zoomRange: ClosedRange<CGFloat> = 0.25...3.0
 
+    private static func clampZoom(_ z: CGFloat) -> CGFloat { min(max(z, zoomRange.lowerBound), zoomRange.upperBound) }
+
     func setZoom(_ z: CGFloat, around point: CGPoint? = nil) {
-        let newZoom = min(max(z, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+        let newZoom = Self.clampZoom(z)
         if newZoom != zoom { noteZooming() }
         if let p = point {
             // Keep the canvas point under `p` fixed on screen.
@@ -609,10 +610,8 @@ final class CanvasModel {
     func fitToWindow(_ viewSize: CGSize) {
         let b = TreeLayout.bounds(frames)
         guard b.width > 0, b.height > 0 else { return }
-        let pad: CGFloat = 40
-        let z = min((viewSize.width - pad * 2) / b.width, (viewSize.height - pad * 2) / b.height)
-        setZoom(min(z, 1.5))
-        offset = CGSize(width: pad - b.minX * zoom, height: pad - b.minY * zoom)
+        setZoom(min(fitScale(b, in: viewSize), 1.5))
+        offset = CGSize(width: Self.fitPadding - b.minX * zoom, height: Self.fitPadding - b.minY * zoom)
     }
 
     /// Brings all panes into view. Keeps the current zoom when everything fits,
@@ -620,10 +619,16 @@ final class CanvasModel {
     func showAll(in viewSize: CGSize) {
         let b = TreeLayout.bounds(frames)
         guard b.width > 0, b.height > 0, viewSize.width > 0, viewSize.height > 0 else { return }
-        let pad: CGFloat = 40
-        let fit = min((viewSize.width - pad * 2) / b.width, (viewSize.height - pad * 2) / b.height)
+        let fit = fitScale(b, in: viewSize)
         if fit < zoom { setZoom(fit) }
-        offset = CGSize(width: pad - b.minX * zoom, height: pad - b.minY * zoom)
+        offset = CGSize(width: Self.fitPadding - b.minX * zoom, height: Self.fitPadding - b.minY * zoom)
+    }
+
+    private static let fitPadding: CGFloat = 40
+
+    /// Zoom at which `b` fills `viewSize` minus the padding.
+    private func fitScale(_ b: CGRect, in viewSize: CGSize) -> CGFloat {
+        min((viewSize.width - Self.fitPadding * 2) / b.width, (viewSize.height - Self.fitPadding * 2) / b.height)
     }
 
     /// Scrolls so the active pane is visible.
