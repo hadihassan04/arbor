@@ -147,6 +147,11 @@ final class AccessGate {
         if isOpen { work() } else { waiters.append(work) }
     }
 
+    func continueWithout() {
+        UserDefaults.standard.set(true, forKey: Self.continueKey)
+        open()
+    }
+
     func refresh() {
         granted = FullDiskAccess.isGranted
         if granted { open() }
@@ -209,6 +214,13 @@ struct AccessWelcomeSheet: View {
                 .font(.callout)
                 .transition(.opacity)
             }
+
+            Button("Continue Without") { guide.stop(); gate.continueWithout() }
+                .buttonStyle(.plain)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .help("Arbor skips protected folders; macOS asks when you open one")
+                .padding(.top, 2)
         }
         .padding(28)
         .frame(width: 420)
