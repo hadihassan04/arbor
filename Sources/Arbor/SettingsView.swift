@@ -4,17 +4,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    /// One size for every tab, so switching tabs never resizes the window.
+    static let size = CGSize(width: 540, height: 690)
+
     var body: some View {
         TabView {
             GeneralSettings()
                 .tabItem { Label("General", systemImage: "gearshape") }
             AppearanceSettings()
                 .tabItem { Label("Appearance", systemImage: "rectangle.3.group") }
-            SearchSettings()
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }
-            PrivacySettings()
-                .frame(width: 540, height: 190)
-                .tabItem { Label("Privacy", systemImage: "lock.shield") }
         }
     }
 }
@@ -42,6 +40,8 @@ private struct GeneralSettings: View {
     @AppStorage(AppSettings.Key.autoInstallUpdates.rawValue) private var autoInstall = true
     @ViewState private var viewer = GeneralSettings.lookupViewer()
     @ViewState private var viewerStatus = ""
+    @ViewState private var accessGranted = FullDiskAccess.isGranted
+    @State private var grantProbe = ScreenRectProbe()
 
     var body: some View {
         Form {
@@ -79,10 +79,22 @@ private struct GeneralSettings: View {
                     .help("Also folders sent from the Services menu or opened with an arbor:// link. The desktop, Trash and some system windows always use Finder.")
             }
 
+            if !accessGranted {
+                Section {
+                    LabeledContent("Full Disk Access") {
+                        Button("Grant Access\u{2026}") { AccessGuide.shared.start(from: grantProbe.screenRect) }
+                            .background(ScreenRectReader(probe: grantProbe))
+                    }
+                }
+            }
+
             updatesSection
         }
         .formStyle(.grouped)
-        .frame(width: 540, height: 565)
+        .frame(width: SettingsView.size.width, height: SettingsView.size.height)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            accessGranted = FullDiskAccess.isGranted
+        }
     }
 
     private var updatesSection: some View {
@@ -239,7 +251,7 @@ private struct AppearanceSettings: View {
             .listRowBackground(Color.clear)
         }
         .formStyle(.grouped)
-        .frame(width: 540, height: 690)
+        .frame(width: SettingsView.size.width, height: SettingsView.size.height)
     }
 
     private var isDefault: Bool {
@@ -522,160 +534,6 @@ private enum PreviewIcons {
         let image = NSWorkspace.shared.icon(for: type)
         cache[type.identifier] = image
         return image
-    }
-}
-
-// MARK: - Search
-
-private struct SearchSettings: View {
-    @AppStorage(AppSettings.Key.indexInBackground.rawValue) private var enabled = true
-    @AppStorage(AppSettings.Key.indexRoots.rawValue) private var rootsText = ""
-    @ViewState private var selected: String?
-    @ViewState private var showTips = false
-    /// Read once per visit: the check touches the disk.
-    @ViewState private var accessGranted = true
-    private let search = SearchController.shared
-
-    private var roots: [String] { rootsText.split(separator: "\n").map(String.init) }
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Keep a search index", isOn: $enabled)
-                    .onChange(of: enabled) { search.restart() }
-                    .help("A list of file names, kept on this Mac, so search finds files as you type")
-                IndexStatusRow(enabled: enabled)
-            }
-
-            Section {
-                if roots.isEmpty {
-                    HStack(spacing: 6) {
-                        FileIcon(url: FileManager.default.homeDirectoryForCurrentUser, size: 16)
-                        Text("Home folder")
-                        Text("(default)").foregroundStyle(.secondary)
-                    }
-                } else {
-                    List(roots, id: \.self, selection: $selected) { path in
-                        HStack(spacing: 6) {
-                            FileIcon(url: URL(fileURLWithPath: path), size: 16)
-                            Text(FileManager.default.displayName(atPath: path)).lineLimit(1)
-                            Text(path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                                .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        }
-                    }
-                    .frame(minHeight: 72, maxHeight: 110)
-                }
-                HStack {
-                    Spacer()
-                    Button("Remove") { remove() }
-                        .disabled(selected == nil || roots.isEmpty)
-                    Button("Add Folder\u{2026}") { add() }
-                }
-            } header: {
-                Text("Folders to search")
-            } footer: {
-                skippedNote
-            }
-
-            Section {
-                DisclosureGroup("Search tips", isExpanded: $showTips) {
-                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                        tip("invoice", "names containing \u{201C}invoice\u{201D}")
-                        tip(".pdf", "PDF files")
-                        tip(">100mb", "files bigger than 100 MB")
-                        tip("in:~/Documents", "only inside Documents")
-                        tip("modified:<7d", "changed in the last 7 days")
-                        tip("/folder", "only folders")
-                    }
-                    .padding(.top, 6)
-                    Caption("Combine them: report .pdf modified:<30d")
-                        .padding(.top, 4)
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 540, height: 410)
-        .onAppear { accessGranted = FullDiskAccess.isGranted }
-    }
-
-    private var skippedNote: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Skips Library, hidden files, app bundles and folders such as node_modules and .git.")
-            if !accessGranted {
-                Text("Protected folders, such as Desktop and Documents, are skipped until Arbor has Full Disk Access.")
-            }
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func tip(_ query: String, _ meaning: String) -> some View {
-        GridRow {
-            Text(query).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-            Text(meaning).font(.callout).foregroundStyle(.secondary)
-        }
-    }
-
-    private func add() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add"
-        guard panel.runModal() == .OK else { return }
-        var all = roots
-        for u in panel.urls where !all.contains(u.path) { all.append(u.path) }
-        rootsText = all.joined(separator: "\n")
-        search.restart()
-    }
-
-    private func remove() {
-        guard let s = selected else { return }
-        rootsText = roots.filter { $0 != s }.joined(separator: "\n")
-        selected = nil
-        search.restart()
-    }
-}
-
-/// The index status on its own, so the file count ticking up while indexing redraws only
-/// this row and not the whole tab.
-private struct IndexStatusRow: View {
-    let enabled: Bool
-    private let search = SearchController.shared
-
-    var body: some View {
-        LabeledContent("Status") {
-            HStack(spacing: 8) {
-                label
-                Button("Rebuild") { search.rebuild() }
-                    .disabled(!enabled)
-                    .help("Throw the index away and build it again")
-            }
-        }
-    }
-
-    @ViewBuilder private var label: some View {
-        switch search.state {
-        case .off:
-            Label(enabled ? "Waiting to start" : "Off", systemImage: "pause.circle")
-                .foregroundStyle(.secondary)
-        case .indexing(let n):
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Indexing\u{2026} \(n.formatted())").foregroundStyle(.secondary).monospacedDigit()
-            }
-        case .ready(let n):
-            Label("\(n.formatted()) files", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .lineLimit(2)
-        }
     }
 }
 
