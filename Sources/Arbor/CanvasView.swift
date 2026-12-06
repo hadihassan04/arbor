@@ -151,7 +151,8 @@ struct CanvasBackground: View {
             p.addCurve(to: b, control1: CGPoint(x: a.x + dx, y: a.y), control2: CGPoint(x: b.x - dx, y: b.y))
             ctx.stroke(p, with: .color(c.color), style: StrokeStyle(lineWidth: width, lineCap: .round))
         }
-    }}
+    }
+}
 
 extension NSColor {
     /// Canvas ground: near-white with a slight cool tint in light mode (brand
