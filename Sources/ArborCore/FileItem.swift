@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// Metadata for one entry in a folder.
 public struct FileItem: Identifiable, Hashable, Sendable {
@@ -51,7 +52,7 @@ extension FileItem {
     /// Prefetched by `DirectoryLoader` for every entry. The Kind text isn't among them: it is the
     /// slow one (a Launch Services lookup per file), so `init(url:kinds:)` reads it only when needed.
     static let resourceKeys: [URLResourceKey] = [
-        .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey, .isRegularFileKey,
+        .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey, .isRegularFileKey, .isAliasFileKey,
         .fileSizeKey,
         .contentModificationDateKey, .creationDateKey,
     ]
@@ -63,9 +64,11 @@ extension FileItem {
         try self.init(url: url, kinds: &kinds)
     }
 
-    /// `kinds` caches the Kind of plain files by extension while one folder is listed: it comes
-    /// from the extension alone (checked on 100,000+ files), and looking it up per file is most
-    /// of the time it takes to list a big folder.
+    /// `kinds` caches the Kind of plain files by extension while one folder is listed, since
+    /// looking it up per file is most of the time it takes to list a big folder. Only files
+    /// whose Kind comes from the extension alone are cached: not aliases ("Alias" whatever the
+    /// extension), and only extensions with a declared type (for an unknown one, an old Mac
+    /// type code can decide the Kind). An empty string marks an extension that isn't cached.
     init(url: URL, kinds: inout [String: String]) throws {
         let v = try url.resourceValues(forKeys: Self.resourceKeySet)
         let isLink = v.isSymbolicLink ?? false
@@ -77,12 +80,16 @@ extension FileItem {
         }
         let isDir = t.isDirectory ?? false
         let ext = url.pathExtension
+        let cacheable = v.isRegularFile == true && v.isAliasFile != true && !isLink && !ext.isEmpty
         let kind: String?
-        if v.isRegularFile == true, !isLink, !ext.isEmpty, let known = kinds[ext] {
+        if cacheable, let known = kinds[ext], !known.isEmpty {
             kind = known
         } else {
             kind = (try? url.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription
-            if v.isRegularFile == true, !isLink, !ext.isEmpty, let kind { kinds[ext] = kind }
+            if cacheable, kinds[ext] == nil {
+                let declared = UTType(filenameExtension: ext).map { !$0.isDynamic } ?? false
+                kinds[ext] = declared ? (kind ?? "") : ""
+            }
         }
         self.init(
             url: url,
