@@ -69,44 +69,13 @@ struct FullDiskAccessBanner: View {
                         .background(ScreenRectReader(probe: buttonProbe))
                     Button { dismissed = true } label: { Image(systemName: "xmark") }
                         .buttonStyle(.borderless)
-                        .help("Hide (available later in Settings › Privacy)")
+                        .help("Hide (Grant Access stays in Settings › General)")
                 }
                 .padding(12)
                 .frame(maxWidth: 720)
                 .arborFloatingCard(cornerRadius: 12)
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            granted = FullDiskAccess.isGranted
-        }
-    }
-}
-
-/// Settings tab.
-struct PrivacySettings: View {
-    @ViewState private var granted = FullDiskAccess.isGranted
-    @AppStorage("fullDiskAccessBannerDismissed") private var bannerDismissed = false
-    @State private var buttonProbe = ScreenRectProbe()
-
-    var body: some View {
-        Form {
-            Section {
-                LabeledContent("Full Disk Access") {
-                    if granted {
-                        Label("On", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    } else {
-                        Button("Grant Access\u{2026}") { AccessGuide.shared.start(from: buttonProbe.screenRect) }
-                            .background(ScreenRectReader(probe: buttonProbe))
-                    }
-                }
-                Text("Lets Arbor open and search Desktop, Documents, Downloads and cloud drives without asking each time.")
-                    .font(.callout).foregroundStyle(.secondary)
-                if !granted {
-                    Toggle("Remind me in the main window", isOn: Binding(get: { !bannerDismissed }, set: { bannerDismissed = !$0 }))
-                }
-            }
-        }
-        .formStyle(.grouped)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             granted = FullDiskAccess.isGranted
         }

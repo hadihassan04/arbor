@@ -4,17 +4,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    /// One size for every tab, so switching tabs never resizes the window.
+    static let size = CGSize(width: 540, height: 690)
+
     var body: some View {
         TabView {
             GeneralSettings()
                 .tabItem { Label("General", systemImage: "gearshape") }
             AppearanceSettings()
                 .tabItem { Label("Appearance", systemImage: "rectangle.3.group") }
-            SearchSettings()
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }
-            PrivacySettings()
-                .frame(width: 580, height: 330)
-                .tabItem { Label("Privacy", systemImage: "lock.shield") }
         }
     }
 }
@@ -42,6 +40,8 @@ private struct GeneralSettings: View {
     @AppStorage(AppSettings.Key.autoInstallUpdates.rawValue) private var autoInstall = true
     @ViewState private var viewer = GeneralSettings.lookupViewer()
     @ViewState private var viewerStatus = ""
+    @ViewState private var accessGranted = FullDiskAccess.isGranted
+    @State private var grantProbe = ScreenRectProbe()
 
     var body: some View {
         Form {
@@ -51,63 +51,57 @@ private struct GeneralSettings: View {
                     Text("Start with a fresh canvas").tag(false)
                 }
                 .pickerStyle(.radioGroup)
-                Caption(restore
-                    ? "Your panes, zoom and layout come back as you left them."
-                    : "Arbor opens one pane, at the folder below.")
                 Picker("Fresh canvases start in", selection: $startMode) {
                     ForEach(StartMode.allCases) { Text($0.title).tag($0.rawValue) }
                 }
                 if startMode == StartMode.custom.rawValue {
                     LabeledContent("Folder") { startFolderPicker }
                 }
-                Caption("Used when you start fresh and for New Workspace in the sidebar.")
             }
 
             Section {
                 Picker("Clicking a folder or file", selection: $clickReplaces) {
-                    Text("Opens it in a new pane, next to the others").tag(false)
-                    Text("Replaces the panes already opened beside it").tag(true)
+                    Text("Opens a new pane").tag(false)
+                    Text("Replaces the panes beside it").tag(true)
                 }
                 .pickerStyle(.radioGroup)
-                Caption("Hold \u{2325} Option while clicking to do the other one.")
+                Caption("Hold \u{2325} Option to do the other.")
             }
 
-            Section("Folders opened from other apps") {
-                LabeledContent("Default folder viewer") {
-                    HStack(spacing: 6) {
-                        if let url = viewer.url { FileIcon(url: url, size: 16) }
-                        Text(viewer.name).foregroundStyle(.secondary)
-                    }
-                }
-                HStack {
-                    Spacer()
-                    Button("Use Finder") {
-                        applyViewer(DefaultFolderHandler.finderURL, done: "Finder opens folders again.")
-                    }
-                    .disabled(viewer.isFinder)
-                    Button("Use Arbor") {
-                        applyViewer(Bundle.main.bundleURL, done: "Arbor now opens folders from other apps.")
-                    }
-                    .disabled(DefaultFolderHandler.isArbor || Bundle.main.bundleURL.pathExtension != "app")
+            Section("Folders from other apps") {
+                Picker("Open them in", selection: viewerChoice) {
+                    Text("Arbor").tag(ViewerChoice.arbor)
+                    Text("Finder").tag(ViewerChoice.finder)
+                    if viewerChoice.wrappedValue == .other { Text(viewer.name).tag(ViewerChoice.other) }
                 }
                 if !viewerStatus.isEmpty { Caption(viewerStatus) }
-                Toggle("Pass folders on to Finder instead", isOn: $openInFinder)
-                Caption("For folders dropped on Arbor\u{2019}s Dock icon, sent from the Services menu or opened with an arbor:// link. The desktop, Trash and some system windows always use Finder.")
+                Toggle("Send folders dropped on Arbor to Finder", isOn: $openInFinder)
+                    .help("Also folders sent from the Services menu or opened with an arbor:// link. The desktop, Trash and some system windows always use Finder.")
+            }
+
+            if !accessGranted {
+                Section {
+                    LabeledContent("Full Disk Access") {
+                        Button("Grant Access\u{2026}") { AccessGuide.shared.start(from: grantProbe.screenRect) }
+                            .background(ScreenRectReader(probe: grantProbe))
+                    }
+                }
             }
 
             updatesSection
         }
         .formStyle(.grouped)
-        .frame(width: 580, height: 660)
+        .frame(width: SettingsView.size.width, height: SettingsView.size.height)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            accessGranted = FullDiskAccess.isGranted
+        }
     }
 
     private var updatesSection: some View {
         Section("Updates") {
-            Toggle("Automatically install updates", isOn: $autoInstall)
+            Toggle("Install updates automatically", isOn: $autoInstall)
                 .onChange(of: autoInstall) { Updater.shared.autoInstallChanged() }
-            Caption(autoInstall
-                ? "New versions download in the background and install the next time you quit. A button in the sidebar lets you restart into one sooner."
-                : "When a new version is out, a button in the sidebar downloads it. Nothing installs until you restart from that button.")
+                .help("Updates download in the background and install when you quit. Off: a button in the sidebar offers each one.")
             UpdateStatusRow()
         }
     }
@@ -137,9 +131,28 @@ private struct GeneralSettings: View {
         if panel.runModal() == .OK, let url = panel.url { startPath = url.path }
     }
 
-    private func applyViewer(_ app: URL, done: String) {
+    private enum ViewerChoice { case arbor, finder, other }
+
+    private var viewerChoice: Binding<ViewerChoice> {
+        Binding(
+            get: { viewer.isFinder ? .finder : (DefaultFolderHandler.isArbor ? .arbor : .other) },
+            set: { choice in
+                switch choice {
+                case .finder: applyViewer(DefaultFolderHandler.finderURL)
+                case .arbor:
+                    guard Bundle.main.bundleURL.pathExtension == "app" else {
+                        viewerStatus = "Only the Arbor app in Applications can open folders."
+                        return
+                    }
+                    applyViewer(Bundle.main.bundleURL)
+                case .other: break
+                }
+            })
+    }
+
+    private func applyViewer(_ app: URL) {
         DefaultFolderHandler.set(to: app) { error in
-            viewerStatus = error.map { "Couldn\u{2019}t change it: \($0.localizedDescription)" } ?? done
+            viewerStatus = error.map { "Couldn\u{2019}t change it: \($0.localizedDescription)" } ?? ""
             viewer = Self.lookupViewer()
         }
     }
@@ -214,7 +227,7 @@ private struct AppearanceSettings: View {
                 }
                 Toggle("Show folder size next to its name", isOn: $showFolderSize)
                 Toggle("Show hidden files", isOn: $showHidden)
-                Caption("For new windows. The eye button in the toolbar switches the current one. Panes you resized by hand keep their size.")
+                    .help("For new windows. The eye button in the toolbar switches the current one.")
             }
 
             Section("Branch lines") {
@@ -228,7 +241,6 @@ private struct AppearanceSettings: View {
                 }
                 .disabled(!showLines)
                 Toggle("Give each branch its own colour", isOn: $branchColors)
-                Caption("Each folder you open from the first pane starts a new colour, and the folders opened from it share that colour.")
             }
 
             HStack {
@@ -239,7 +251,7 @@ private struct AppearanceSettings: View {
             .listRowBackground(Color.clear)
         }
         .formStyle(.grouped)
-        .frame(width: 580, height: 680)
+        .frame(width: SettingsView.size.width, height: SettingsView.size.height)
     }
 
     private var isDefault: Bool {
@@ -522,146 +534,6 @@ private enum PreviewIcons {
         let image = NSWorkspace.shared.icon(for: type)
         cache[type.identifier] = image
         return image
-    }
-}
-
-// MARK: - Search
-
-private struct SearchSettings: View {
-    @AppStorage(AppSettings.Key.indexInBackground.rawValue) private var enabled = true
-    @AppStorage(AppSettings.Key.indexRoots.rawValue) private var rootsText = ""
-    @ViewState private var selected: String?
-    @ViewState private var showTips = false
-    private let search = SearchController.shared
-
-    private var roots: [String] { rootsText.split(separator: "\n").map(String.init) }
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Keep a search index", isOn: $enabled)
-                    .onChange(of: enabled) { search.restart() }
-                Caption("Arbor keeps a list of the file names on this Mac so the search field in the toolbar finds files as you type. It stays on this Mac.")
-                LabeledContent("Status") {
-                    HStack(spacing: 8) {
-                        statusLabel
-                        Button("Rebuild") { search.rebuild() }
-                            .disabled(!enabled)
-                            .help("Throw the index away and build it again")
-                    }
-                }
-            }
-
-            Section {
-                if roots.isEmpty {
-                    HStack(spacing: 6) {
-                        FileIcon(url: FileManager.default.homeDirectoryForCurrentUser, size: 16)
-                        Text("Home folder")
-                        Text("(default)").foregroundStyle(.secondary)
-                    }
-                } else {
-                    List(roots, id: \.self, selection: $selected) { path in
-                        HStack(spacing: 6) {
-                            FileIcon(url: URL(fileURLWithPath: path), size: 16)
-                            Text(FileManager.default.displayName(atPath: path)).lineLimit(1)
-                            Text(path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                                .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        }
-                    }
-                    .frame(minHeight: 72, maxHeight: 110)
-                }
-                HStack {
-                    Spacer()
-                    Button("Remove") { remove() }
-                        .disabled(selected == nil || roots.isEmpty)
-                    Button("Add Folder\u{2026}") { add() }
-                }
-            } header: {
-                Text("Folders to search")
-            } footer: {
-                skippedNote
-            }
-
-            Section {
-                DisclosureGroup("Search tips", isExpanded: $showTips) {
-                    Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                        tip("invoice", "names containing \u{201C}invoice\u{201D}")
-                        tip(".pdf", "PDF files")
-                        tip(">100mb", "files bigger than 100 MB")
-                        tip("in:~/Documents", "only inside Documents")
-                        tip("modified:<7d", "changed in the last 7 days")
-                        tip("/folder", "only folders")
-                    }
-                    .padding(.top, 6)
-                    Caption("Mix them: \u{201C}report .pdf modified:<30d\u{201D}.")
-                        .padding(.top, 4)
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 580, height: 470)
-    }
-
-    @ViewBuilder private var statusLabel: some View {
-        switch search.state {
-        case .off:
-            Label(enabled ? "Waiting to start" : "Off", systemImage: "pause.circle")
-                .foregroundStyle(.secondary)
-        case .indexing(let n):
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Indexing\u{2026} \(n.formatted()) files").foregroundStyle(.secondary).monospacedDigit()
-            }
-        case .ready(let n):
-            Label("\(n.formatted()) files, up to date", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .lineLimit(2)
-        }
-    }
-
-    private var skippedNote: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Always skipped: the Library folder, hidden files, the inside of apps, and developer folders such as node_modules, .git and build caches.")
-            if !FullDiskAccess.isGranted {
-                Text("Desktop, Documents, Downloads, Pictures, Movies, Music and cloud drives are also skipped until Arbor has Full Disk Access (see Privacy).")
-            }
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func tip(_ query: String, _ meaning: String) -> some View {
-        GridRow {
-            Text(query).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
-            Text(meaning).font(.callout).foregroundStyle(.secondary)
-        }
-    }
-
-    private func add() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add"
-        guard panel.runModal() == .OK else { return }
-        var all = roots
-        for u in panel.urls where !all.contains(u.path) { all.append(u.path) }
-        rootsText = all.joined(separator: "\n")
-        search.restart()
-    }
-
-    private func remove() {
-        guard let s = selected else { return }
-        rootsText = roots.filter { $0 != s }.joined(separator: "\n")
-        selected = nil
-        search.restart()
     }
 }
 
