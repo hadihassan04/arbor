@@ -42,6 +42,11 @@ enum AppSettings {
         UserDefaults.standard.string(forKey: key.rawValue) ?? d
     }
 
+    /// A newline-separated list of paths.
+    static func paths(_ key: Key) -> [String] {
+        string(key, default: "").split(separator: "\n").map(String.init)
+    }
+
     static var restoreLastSession: Bool { bool(.restoreLastSession, default: true) }
     static var openInFinderInstead: Bool { bool(.openInFinderInstead, default: false) }
     static var folderClickReplaces: Bool { bool(.folderClickReplaces, default: false) }
@@ -57,9 +62,7 @@ enum AppSettings {
         }
     }
 
-    static var indexRoots: [String] {
-        string(.indexRoots, default: "").split(separator: "\n").map(String.init)
-    }
+    static var indexRoots: [String] { paths(.indexRoots) }
 
     /// Folder a fresh canvas starts at (home, or the custom path if it still exists).
     static func startFolder() -> URL {

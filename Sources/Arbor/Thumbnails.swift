@@ -125,15 +125,13 @@ struct FileThumbnail: View {
 
     @ViewBuilder private var content: some View {
         if let image = currentImage {
+            let shape = RoundedRectangle(cornerRadius: max(2, size / 40), style: .continuous)
             Image(nsImage: image)
                 .resizable()
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: max(2, size / 40), style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: max(2, size / 40), style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-                )
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.18), radius: size > 40 ? 2 : 0.5, y: size > 40 ? 1 : 0)
                 .padding(size > 40 ? 3 : 1)
         } else {

@@ -29,7 +29,7 @@ extension PaneWindowController {
         let shift = mods.contains(.shift)
         let command = mods.contains(.command)
         let plain = mods.subtracting(.shift).isEmpty
-        /// In icon mode arrows move in the grid; ⇧ extends the selection in all four directions.
+        // In icon mode arrows move in the grid; ⇧ extends the selection in all four directions.
         let icons = pane.viewMode == .icons
         var handled = true
 
@@ -37,7 +37,7 @@ extension PaneWindowController {
         case KeyCode.space where mods.isEmpty:
             QuickLook.toggle()
         case KeyCode.down where command && !shift:
-            openSelection(in: pane, model: model)          // ⌘↓ opens
+            KeyboardActions.openSelection(in: pane, model: model)
         case KeyCode.up where plain, KeyCode.down where plain:
             if icons {
                 KeyboardActions.moveInGrid(pane, model: model, event.keyCode == KeyCode.up ? .up : .down, extend: shift)
@@ -82,7 +82,7 @@ extension PaneWindowController {
             }
         default:
             let key = event.charactersIgnoringModifiers?.lowercased()
-            if command, mods == [.command], key == "a" {
+            if mods == [.command], key == "a" {
                 pane.selectAll()
             } else if mods == [.command], key == "c" || key == "x" {
                 let urls = pane.selectedItems.map(\.url)
@@ -107,7 +107,7 @@ extension PaneWindowController {
         let parent = model.graph[preview.id]?.parent
         switch event.keyCode {
         case KeyCode.escape where mods.isEmpty:
-            if event.keyCode == KeyCode.escape, QuickLook.isVisible { QuickLook.toggle(); return true }
+            if QuickLook.isVisible { QuickLook.toggle(); return true }
             model.close(preview.id)
             if let parent { model.activePane = parent }
         case KeyCode.space where mods.isEmpty:
@@ -156,10 +156,6 @@ extension PaneWindowController {
             }
         }
     }
-
-    private func openSelection(in pane: PaneState, model: CanvasModel) {
-        KeyboardActions.openSelection(in: pane, model: model)
-    }
 }
 
 @MainActor
@@ -187,10 +183,7 @@ enum KeyboardActions {
     /// ⌘↓ / ⌘O: folders open as panes, files open in their default app.
     static func openSelection(in pane: PaneState, model: CanvasModel) {
         let items = pane.selectedItems
-        let files = items.filter { !$0.isFolder }.map(\.url)
-        if !files.isEmpty {
-            for url in files { NSWorkspace.shared.open(url) }
-        }
+        for file in items where !file.isFolder { NSWorkspace.shared.open(file.url) }
         for folder in items where folder.isFolder {
             model.openFolder(folder, from: pane.id, pin: true)
         }

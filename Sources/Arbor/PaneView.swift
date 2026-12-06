@@ -17,7 +17,6 @@ struct PaneView: View {
     @AppStorage(AppSettings.Key.showFolderSizeInHeader.rawValue) private var showFolderSize = false
 
     var isActive: Bool { model.activePane == pane.id }
-    private var accent: Color { model.color(of: pane.id) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,13 +29,7 @@ struct PaneView: View {
             Divider()
             content
         }
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(accent.opacity(isActive || paneDropTargeted ? 1 : 0.55),
-                              lineWidth: paneDropTargeted ? 4 : isActive ? 2.5 : 1.5)
-        )
-        .shadow(color: .black.opacity(isActive ? 0.22 : 0.12), radius: 3, y: 1)
+        .paneCard(accent: model.color(of: pane.id), isActive: isActive, dropTargeted: paneDropTargeted)
         .onHover { hovered = $0 }
         .simultaneousGesture(TapGesture().onEnded { model.activePane = pane.id })
         .contextMenu { PaneMenu(model: model, pane: pane) }
@@ -52,11 +45,12 @@ struct PaneView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 6) {
+        let isRoot = model.graph[pane.id]?.parent == nil
+        return HStack(spacing: 6) {
             Button { model.close(pane.id) } label: { Image(systemName: "xmark") }
                 .buttonStyle(.paneHeader).focusable(false)
-                .help(model.graph[pane.id]?.parent == nil ? "Close this folder and the panes opened from it" : "Close pane")
-            if model.graph[pane.id]?.parent == nil {
+                .help(isRoot ? "Close this folder and the panes opened from it" : "Close pane")
+            if isRoot {
                 Button { model.goUp(pane.id) } label: { Image(systemName: "chevron.up") }
                     .buttonStyle(.paneHeader).focusable(false)
                     .help("Enclosing folder")
@@ -76,7 +70,7 @@ struct PaneView: View {
             }
             .buttonStyle(.paneHeader).focusable(false)
             .help("Search this folder")
-            if model.graph[pane.id]?.parent == nil {
+            if isRoot {
                 // Balances the second button on the left so the title stays centred.
                 Button {} label: { Image(systemName: "chevron.up") }.buttonStyle(.paneHeader).focusable(false).hidden()
             }
@@ -91,7 +85,6 @@ struct PaneView: View {
         .frame(height: Metrics.headerHeight)
         .paneDragHandle(model: model, id: pane.id)
     }
-
 
     private var filterField: some View {
         TextField("Search: name  .pdf  >10mb  <500kb  /folder", text: $pane.filterText)
@@ -152,7 +145,7 @@ struct PaneView: View {
         let largeIcons = pane.largeListIcons
         let folderSizes = pane.folderSizes
         return ScrollViewReader { proxy in
-            ScrollView(.vertical) {
+            followingCursor(proxy) {
                 LazyVStack(spacing: 0) {
                     ForEach(pane.visibleItems) { item in
                         row(item, branch: branches(item), height: rowHeight, largeIcons: largeIcons, size: item.size ?? folderSizes[item.url])
@@ -160,17 +153,23 @@ struct PaneView: View {
                     }
                 }
                 .padding(.bottom, 4)
-                .background(OverlayScrollers(flash: hovered))
             }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
-                pane.scrollY = y
-            }
-            // Keep the keyboard cursor row visible (minimal scroll).
-            .onChange(of: pane.cursor) { _, url in
-                if let url { proxy.scrollTo(url) }
-            }
-            .onAppear { if let url = pane.cursor { proxy.scrollTo(url) } }
         }
+    }
+
+    /// The scroll view of rows or icons: records its offset (branch lines follow it) and
+    /// keeps the keyboard cursor visible (minimal scroll).
+    func followingCursor(_ proxy: ScrollViewProxy, @ViewBuilder content: () -> some View) -> some View {
+        ScrollView(.vertical) {
+            content().background(OverlayScrollers(flash: hovered))
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
+            pane.scrollY = y
+        }
+        .onChange(of: pane.cursor) { _, url in
+            if let url { proxy.scrollTo(url) }
+        }
+        .onAppear { if let url = pane.cursor { proxy.scrollTo(url) } }
     }
 
     private func row(_ item: FileItem, branch: Color?, height: CGFloat, largeIcons: Bool, size: Int64?) -> some View {
@@ -359,6 +358,19 @@ struct ItemInteractions: ViewModifier {
             .simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { _ in beginDrag() })
             .contextMenu { menu() }
             .modifier(FolderDropTarget(item: item, targeted: $dropRow))
+    }
+}
+
+extension View {
+    /// Rounded card behind a folder or preview pane, outlined in its branch colour.
+    func paneCard(accent: Color, isActive: Bool, dropTargeted: Bool = false) -> some View {
+        background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(accent.opacity(isActive || dropTargeted ? 1 : 0.55),
+                                  lineWidth: dropTargeted ? 4 : isActive ? 2.5 : 1.5)
+            )
+            .shadow(color: .black.opacity(isActive ? 0.22 : 0.12), radius: 3, y: 1)
     }
 }
 

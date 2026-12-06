@@ -35,12 +35,6 @@ struct PaneDragHandle: ViewModifier {
     }
 }
 
-extension View {
-    func paneDragHandle(model: CanvasModel, id: PaneID) -> some View {
-        modifier(PaneDragHandle(model: model, id: id))
-    }
-}
-
 /// Resize handles on a pane's right edge, bottom edge and bottom-right corner,
 /// with the system window-resize cursors. Double-click a handle to return to the
 /// automatic size. Sizes are canvas points (see `CanvasModel.customSizes`).
@@ -110,6 +104,10 @@ struct PaneResizeHandles: ViewModifier {
 }
 
 extension View {
+    func paneDragHandle(model: CanvasModel, id: PaneID) -> some View {
+        modifier(PaneDragHandle(model: model, id: id))
+    }
+
     func paneResizeHandles(model: CanvasModel, id: PaneID) -> some View {
         modifier(PaneResizeHandles(model: model, id: id))
     }

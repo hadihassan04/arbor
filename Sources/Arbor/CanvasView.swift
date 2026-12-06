@@ -60,8 +60,9 @@ struct CanvasView: View {
         DragGesture(minimumDistance: 2)
             .onChanged { v in
                 if dragStart == nil { dragStart = model.offset }
-                model.offset = CGSize(width: dragStart!.width + v.translation.width,
-                                      height: dragStart!.height + v.translation.height)
+                let start = dragStart!
+                model.offset = CGSize(width: start.width + v.translation.width,
+                                      height: start.height + v.translation.height)
             }
             .onEnded { _ in dragStart = nil }
     }
@@ -70,7 +71,8 @@ struct CanvasView: View {
         MagnifyGesture()
             .onChanged { v in
                 if pinchStart == nil { pinchStart = model.zoom }
-                model.setZoom(pinchStart! * v.magnification, around: v.startLocation)
+                let start = pinchStart!
+                model.setZoom(start * v.magnification, around: v.startLocation)
             }
             .onEnded { _ in pinchStart = nil }
     }
@@ -92,24 +94,23 @@ struct PaneLayer: View, Equatable {
             ForEach(order, id: \.self) { id in
                 if let f = frames[id] {
                     if let pane = model.panes[id] {
-                        PaneView(model: model, pane: pane)
-                            .frame(width: f.width, height: f.height)
-                            .paneResizeHandles(model: model, id: id)
-                            .offset(x: f.minX, y: f.minY)
-                            .animation(model.draggingPane == nil ? .smooth(duration: 0.25) : nil, value: f)
-                            .zIndex(id == model.activePane ? 1 : 0)
+                        place(PaneView(model: model, pane: pane), id: id, frame: f)
                     } else if let preview = model.previews[id] {
-                        PreviewPaneView(model: model, preview: preview)
-                            .frame(width: f.width, height: f.height)
-                            .paneResizeHandles(model: model, id: id)
-                            .offset(x: f.minX, y: f.minY)
-                            .animation(model.draggingPane == nil ? .smooth(duration: 0.25) : nil, value: f)
-                            .zIndex(id == model.activePane ? 1 : 0)
+                        place(PreviewPaneView(model: model, preview: preview), id: id, frame: f)
                     }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func place(_ node: some View, id: PaneID, frame f: CGRect) -> some View {
+        node
+            .frame(width: f.width, height: f.height)
+            .paneResizeHandles(model: model, id: id)
+            .offset(x: f.minX, y: f.minY)
+            .animation(model.draggingPane == nil ? .smooth(duration: 0.25) : nil, value: f)
+            .zIndex(id == model.activePane ? 1 : 0)
     }
 }
 
