@@ -155,7 +155,7 @@ public actor IndexStore {
         }
         // `UPDATE OF name_lc` fires whenever the upsert sets name_lc, changed or not; the WHEN
         // clause keeps a re-crawl from rewriting the name index for every unchanged row.
-        // Recreated on open so existing databases get it too.
+        // Databases made before the WHEN clause get the trigger replaced once.
         try exec(h, """
         CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
             INSERT INTO entries_fts(rowid, name_lc) VALUES (new.id, new.name_lc);
@@ -163,21 +163,32 @@ public actor IndexStore {
         CREATE TRIGGER IF NOT EXISTS entries_ad AFTER DELETE ON entries BEGIN
             INSERT INTO entries_fts(entries_fts, rowid, name_lc) VALUES ('delete', old.id, old.name_lc);
         END;
-        DROP TRIGGER IF EXISTS entries_au;
-        CREATE TRIGGER entries_au AFTER UPDATE OF name_lc ON entries
-        WHEN old.name_lc IS NOT new.name_lc BEGIN
-            INSERT INTO entries_fts(entries_fts, rowid, name_lc) VALUES ('delete', old.id, old.name_lc);
-            INSERT INTO entries_fts(rowid, name_lc) VALUES (new.id, new.name_lc);
-        END;
         """)
+        if try !Self.sql(of: "entries_au", in: h).contains("WHEN") {
+            try exec(h, """
+            BEGIN IMMEDIATE;
+            DROP TRIGGER IF EXISTS entries_au;
+            CREATE TRIGGER entries_au AFTER UPDATE OF name_lc ON entries
+            WHEN old.name_lc IS NOT new.name_lc BEGIN
+                INSERT INTO entries_fts(entries_fts, rowid, name_lc) VALUES ('delete', old.id, old.name_lc);
+                INSERT INTO entries_fts(rowid, name_lc) VALUES (new.id, new.name_lc);
+            END;
+            COMMIT;
+            """)
+        }
         // Report what an existing table actually uses.
+        let fts = try sql(of: "entries_fts", in: h)
+        if !fts.isEmpty { trigram = fts.contains("trigram") }
+        return trigram
+    }
+
+    /// The CREATE statement of a schema object, or "" if there is none.
+    private static func sql(of name: String, in h: OpaquePointer) throws -> String {
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
-        if sqlite3_prepare_v2(h, "SELECT sql FROM sqlite_master WHERE name='entries_fts'", -1, &stmt, nil) == SQLITE_OK,
-           sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) {
-            trigram = String(cString: c).contains("trigram")
-        }
-        return trigram
+        guard sqlite3_prepare_v2(h, "SELECT sql FROM sqlite_master WHERE name='\(name)'", -1, &stmt, nil) == SQLITE_OK,
+              sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) else { return "" }
+        return String(cString: c)
     }
 
     // MARK: Statement helpers

@@ -45,6 +45,8 @@ public struct FilterQuery: Equatable, Sendable {
 
     /// Case- and diacritic-insensitive substring test. ASCII names and terms (most of them)
     /// take a byte comparison that gives the same answer about 10x faster than Foundation.
+    /// (One difference: Foundation treats CRLF as one character, so a lone "\r" or "\n" term
+    /// wouldn't match inside it. Terms are split on whitespace, so they never contain either.)
     static func contains(_ name: String, _ term: String) -> Bool {
         var name = name, term = term
         let fast: Bool? = name.withUTF8 { n in
