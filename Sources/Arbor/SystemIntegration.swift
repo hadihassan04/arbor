@@ -149,6 +149,10 @@ struct WindowReader: NSViewRepresentable {
             // Let the desktop show through the glass canvas (see arborCanvasGround).
             if #available(macOS 26, *) { w.isOpaque = false; w.backgroundColor = .clear }
             PaneWindowController.install(in: w, model: holder.model)
+            // Re-insert after SwiftUI finishes wiring the window's responder chain.
+            DispatchQueue.main.async { [weak w, weak holder] in
+                if let w, let model = holder?.model { PaneWindowController.install(in: w, model: model) }
+            }
             closeObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification, object: w, queue: .main
             ) { [weak self, weak holder] _ in

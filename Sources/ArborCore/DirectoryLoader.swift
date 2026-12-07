@@ -30,7 +30,7 @@ public enum DirectoryLoader {
                 if let item = try? FileItem(url: itemURL) { items.append(item) }
                 return
             }
-            let isPackage = e.isDir && name.contains(".")
+            let isPackage = e.isDir && (name.contains(".") || e.hasBundleBit)
                 && ((try? itemURL.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? false)
             let ext = FileItem.lowercasedExtension(of: name)
             let kind = KindCache.resolve(for: itemURL, ext: ext, cacheable: e.type == VREG.rawValue && !ext.isEmpty)

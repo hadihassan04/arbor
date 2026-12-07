@@ -399,11 +399,12 @@ final class IconFlight {
     func land(on dest: NSRect, duration: CFTimeInterval = 0.7, completion: @escaping @MainActor () -> Void) {
         // The overlay only covers the lifted icon so far; grow it to cover the whole path
         // (plus the arc's rise), keeping the icon where it is on screen.
-        let old = window.frame
+        let overlay = self.window
+        let old = overlay.frame
         let area = old.union(dest.insetBy(dx: -60, dy: -60)).insetBy(dx: 0, dy: -110)
         let shift = CGPoint(x: old.minX - area.minX, y: old.minY - area.minY)
         Self.withoutAnimations {
-            window.setFrame(area, display: false)
+            overlay.setFrame(area, display: false)
             mover.removeAnimation(forKey: "lift")
             icon.removeAnimation(forKey: "lift")
             mover.position = CGPoint(x: mover.position.x + shift.x, y: mover.position.y + shift.y)
@@ -436,11 +437,10 @@ final class IconFlight {
             icon.add(shadow, forKey: "shadow")
         }
 
-        let window = self.window
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
             completion()
             // Two frames later, once the real icon has drawn underneath.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { window.orderOut(nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { overlay.orderOut(nil) }
         }
     }
 

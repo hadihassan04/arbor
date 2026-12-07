@@ -18,6 +18,7 @@ enum BulkDir {
         let crtime: Double?
         let modtime: Double?
         let isAlias: Bool
+        let hasBundleBit: Bool
         let flags: UInt32
         let dataLength: Int64
         let rsrcLength: Int64
@@ -72,8 +73,11 @@ enum BulkDir {
                 modtime = Double(ts.tv_sec) + Double(ts.tv_nsec) * 1e-9
             }
             var isAlias = false
+            var hasBundleBit = false
             if ret.commonattr & attrgroup_t(ATTR_CMN_FNDRINFO) != 0 {
-                isAlias = (f.load(fromByteOffset: 8, as: UInt8.self) & 0x80) != 0
+                let hi = f.load(fromByteOffset: 8, as: UInt8.self)
+                isAlias = (hi & 0x80) != 0
+                hasBundleBit = (hi & 0x20) != 0
                 f += 32
             }
             var flags: UInt32 = 0
@@ -90,7 +94,8 @@ enum BulkDir {
             }
             cursor += Int(cursor.load(as: UInt32.self))
             visit(Entry(namePtr: namePtr, type: type, crtime: crtime, modtime: modtime,
-                        isAlias: isAlias, flags: flags, dataLength: dataLen, rsrcLength: rsrcLen))
+                        isAlias: isAlias, hasBundleBit: hasBundleBit, flags: flags,
+                        dataLength: dataLen, rsrcLength: rsrcLen))
         }
         return count
     }
