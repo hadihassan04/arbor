@@ -55,19 +55,18 @@ public struct SearchQuery: Equatable, Sendable {
 
     static func parse(_ raw: String, now: Date) -> Term {
         let s = raw.lowercased()
-        if s == "/folder" || s == "/folders" { return .onlyFolders }
-        if s == "/file" || s == "/files" { return .onlyFiles }
         if s.hasPrefix("in:"), s.count > 3 {
             return .scope(normalizeScope(String(raw.dropFirst(3))))
         }
         if s.hasPrefix("modified:"), let t = parseModified(String(s.dropFirst(9)), now: now) { return t }
-        if s.count > 1, s.hasPrefix("."), !s.dropFirst().contains(".") {
-            return .ext(String(s.dropFirst()))
+        switch FilterQuery.parse(raw) {
+        case .onlyFolders: return .onlyFolders
+        case .onlyFiles: return .onlyFiles
+        case .ext(let e): return .ext(e)
+        case .largerThan(let n): return .largerThan(n)
+        case .smallerThan(let n): return .smallerThan(n)
+        case .text(let t): return .text(t)
         }
-        if let first = s.first, first == ">" || first == "<", let bytes = FilterQuery.parseSize(String(s.dropFirst())) {
-            return first == ">" ? .largerThan(bytes) : .smallerThan(bytes)
-        }
-        return .text(raw)
     }
 
     static func normalizeScope(_ p: String) -> String {

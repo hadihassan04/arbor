@@ -17,52 +17,79 @@ public struct FilterQuery: Equatable, Sendable {
     }
 
     public let terms: [Term]
+    /// Pre-lowercased ASCII bytes for `.text` and `.ext` terms (empty if non-ASCII or other),
+    /// avoiding repeated ASCII checks, lowercasing and String allocations on every item matched.
+    private let asciiTerms: [[UInt8]]
 
     public init(_ string: String) {
-        terms = string.split(whereSeparator: \.isWhitespace).map { Self.parse(String($0)) }
+        let parsed = string.split(whereSeparator: \.isWhitespace).map { Self.parse(String($0)) }
+        terms = parsed
+        asciiTerms = parsed.map { term in
+            switch term {
+            case .text(let t) where !t.isEmpty:
+                let bytes = Array(t.utf8)
+                guard bytes.allSatisfy({ $0 < 0x80 }) else { return [] }
+                return bytes.map { $0 &- 0x41 < 26 ? $0 | 0x20 : $0 }
+            case .ext(let e) where !e.isEmpty:
+                let bytes = Array(e.utf8)
+                return bytes.allSatisfy({ $0 < 0x80 }) ? bytes : []
+            default:
+                return []
+            }
+        }
     }
 
     public var isEmpty: Bool { terms.isEmpty }
 
     public func matches(_ item: FileItem) -> Bool {
-        terms.allSatisfy { term in
-            switch term {
+        for i in terms.indices {
+            switch terms[i] {
             case .text(let t):
-                return Self.contains(item.name, t)
+                let needle = asciiTerms[i]
+                if !needle.isEmpty {
+                    if !Self.containsASCII(item.name, lowerNeedle: needle) { return false }
+                } else if item.name.range(of: t, options: [.caseInsensitive, .diacriticInsensitive]) == nil {
+                    return false
+                }
             case .ext(let e):
-                return item.fileExtension == e
+                let extBytes = asciiTerms[i]
+                if !extBytes.isEmpty {
+                    if !item.hasASCIIExtension(extBytes) { return false }
+                } else if item.fileExtension != e {
+                    return false
+                }
             case .largerThan(let n):
-                return !item.isFolder && (item.size ?? 0) > n
+                if item.isFolder || (item.size ?? 0) <= n { return false }
             case .smallerThan(let n):
-                return !item.isFolder && (item.size ?? 0) < n
+                if item.isFolder || (item.size ?? 0) >= n { return false }
             case .onlyFolders:
-                return item.isFolder
+                if !item.isFolder { return false }
             case .onlyFiles:
-                return !item.isFolder
+                if item.isFolder { return false }
             }
         }
+        return true
     }
 
-    /// Case- and diacritic-insensitive substring test. ASCII names and terms (most of them)
-    /// take a byte comparison that gives the same answer about 10x faster than Foundation.
-    /// (One difference: Foundation treats CRLF as one character, so a lone "\r" or "\n" term
-    /// wouldn't match inside it. Terms are split on whitespace, so they never contain either.)
-    static func contains(_ name: String, _ term: String) -> Bool {
-        var name = name, term = term
-        let fast: Bool? = name.withUTF8 { n in
-            term.withUTF8 { t in
-                guard n.allSatisfy({ $0 < 0x80 }), t.allSatisfy({ $0 < 0x80 }) else { return nil }
-                if t.isEmpty { return nil }
-                guard t.count <= n.count else { return false }
-                @inline(__always) func lower(_ b: UInt8) -> UInt8 { b &- 0x41 < 26 ? b | 0x20 : b }
-                outer: for start in 0...(n.count - t.count) {
-                    for i in 0..<t.count where lower(n[start + i]) != lower(t[i]) { continue outer }
-                    return true
-                }
-                return false
+    /// Case- and diacritic-insensitive substring test against a pre-lowercased ASCII needle.
+    /// Falls back to Foundation only for non-ASCII names (where diacritics may matter).
+    private static func containsASCII(_ name: String, lowerNeedle needle: [UInt8]) -> Bool {
+        let fast: Bool? = name.utf8.withContiguousStorageIfAvailable { n in
+            guard n.allSatisfy({ $0 < 0x80 }) else { return nil }
+            let m = needle.count
+            guard m <= n.count else { return false }
+            let first = needle[0]
+            let limit = n.count - m
+            @inline(__always) func lower(_ b: UInt8) -> UInt8 { b &- 0x41 < 26 ? b | 0x20 : b }
+            outer: for start in 0...limit {
+                if lower(n[start]) != first { continue }
+                for j in 1..<m where lower(n[start + j]) != needle[j] { continue outer }
+                return true
             }
-        }
-        return fast ?? (name.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil)
+            return false
+        } ?? nil
+        return fast ?? (name.range(of: String(decoding: needle, as: UTF8.self),
+                                   options: [.caseInsensitive, .diacriticInsensitive]) != nil)
     }
 
     static func parse(_ raw: String) -> Term {

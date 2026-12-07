@@ -103,6 +103,13 @@ private func names(_ items: [FileItem]) -> [String] { items.map(\.name) }
         #expect(try await store.search("config").isEmpty)
         #expect(try await store.search("hidden").isEmpty)
 
+        // Batched existence check & removal.
+        let existing = try await store.existingPaths(in: [
+            fx.root.appendingPathComponent("docs/report.pdf").path,
+            fx.root.appendingPathComponent("does-not-exist").path,
+        ])
+        #expect(existing == [fx.root.appendingPathComponent("docs/report.pdf").path])
+
         // Item metadata.
         let big = try await store.search("big.bin").first
         #expect(big?.size == 2_000_000)

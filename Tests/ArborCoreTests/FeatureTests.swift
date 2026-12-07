@@ -95,6 +95,12 @@ private final class Sandbox {
         #expect((FolderSizer.size(of: box.url("a")) ?? 0) < 1000)
     }
 
+    @Test func cancellationReturnsNil() throws {
+        let box = try Sandbox()
+        for i in 0..<70 { try box.write("d\(i)/f.txt", "abc") }
+        #expect(FolderSizer.size(of: box.root, isCancelled: { true }) == nil)
+    }
+
     @Test func relocatesEventPathsUnderThePaneURL() {
         let pane = URL(fileURLWithPath: "/var/folders/x")
         #expect(FolderSizer.relocate("/private/var/folders/x/a/b", from: "/private/var/folders/x", to: pane)?.path == "/var/folders/x/a/b")

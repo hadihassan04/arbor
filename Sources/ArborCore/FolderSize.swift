@@ -10,55 +10,35 @@ public enum FolderSizer {
     ///
     /// Reads each folder with getattrlistbulk(2), one call per batch of entries instead of a
     /// stat per file: about twice as fast as FileManager's enumerator, same totals.
-    public static func size(of url: URL, skipping: Set<String> = []) -> Int64? {
+    public static func size(of url: URL, skipping: Set<String> = [], isCancelled: () -> Bool = { Task.isCancelled }) -> Int64? {
         let root = url.standardizedFileURL.path
         let mounts = Set((FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil) ?? [])
             .map(\.standardizedFileURL.path)).subtracting([root])
         let skip = skipping.union(mounts)
-        var request = attrlist()
-        request.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
-        request.commonattr = attrgroup_t(ATTR_CMN_RETURNED_ATTRS) | attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_OBJTYPE)
         // Data plus resource fork, like `totalFileSize` (custom folder icons live in a resource fork).
-        request.fileattr = attrgroup_t(ATTR_FILE_DATALENGTH) | attrgroup_t(ATTR_FILE_RSRCLENGTH)
-        let bufferSize = 256 * 1024
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: bufferSize, alignment: 8)
+        var request = BulkDir.makeAttrList([.dataLen, .rsrcLen])
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: BulkDir.bufferSize, alignment: 8)
         defer { buffer.deallocate() }
         var total: Int64 = 0
         var pending = [root]
         var visited = 0
         while let dir = pending.popLast() {
             visited += 1
-            if visited & 63 == 0, Task.isCancelled { return nil }
+            if visited & 63 == 0, isCancelled() { return nil }
             let fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
             guard fd >= 0 else { continue }
             defer { close(fd) }
-            while case let count = getattrlistbulk(fd, &request, buffer, bufferSize, 0), count > 0 {
-                var entry = buffer
-                for _ in 0..<count {
-                    // Layout: length, returned attributes, name reference, object type, then for
-                    // files the data and resource fork lengths.
-                    var field = entry + MemoryLayout<UInt32>.size
-                    let returned = field.load(as: attribute_set_t.self)
-                    field += MemoryLayout<attribute_set_t>.size
-                    let nameRef = field.load(as: attrreference_t.self)
-                    let name = (field + Int(nameRef.attr_dataoffset)).assumingMemoryBound(to: CChar.self)
-                    field += MemoryLayout<attrreference_t>.size
-                    let type = field.load(as: fsobj_type_t.self)
-                    field += MemoryLayout<fsobj_type_t>.size
-                    if type == VDIR.rawValue {
-                        let path = (dir == "/" ? "" : dir) + "/" + String(cString: name)
-                        if !skip.contains(path) { pending.append(path) }
-                    } else if !(name[0] == 0x2E && name[1] == 0x5F) {
-                        // FileManager's enumerator leaves out AppleDouble "._" files (it treats
-                        // them as resource forks), so they don't count here either.
-                        for fork in [ATTR_FILE_DATALENGTH, ATTR_FILE_RSRCLENGTH] where returned.fileattr & attrgroup_t(fork) != 0 {
-                            total += field.loadUnaligned(as: off_t.self)
-                            field += MemoryLayout<off_t>.size
-                        }
-                    }
-                    entry += Int(entry.load(as: UInt32.self))
+            let dirPrefix = dir == "/" ? "/" : dir + "/"
+            while BulkDir.readBatch(fd: fd, request: &request, buffer: buffer, visit: { e in
+                if e.isDir {
+                    let path = dirPrefix + String(cString: e.namePtr)
+                    if !skip.contains(path) { pending.append(path) }
+                } else if !e.isAppleDouble {
+                    // FileManager's enumerator leaves out AppleDouble "._" files (it treats
+                    // them as resource forks), so they don't count here either.
+                    total += e.dataLength + e.rsrcLength
                 }
-            }
+            }) > 0 {}
         }
         return total
     }
@@ -107,8 +87,8 @@ public struct FolderSizeCache: Sendable, Codable {
         var path = url.standardizedFileURL.path
         while true {
             entries[path]?.changedAt = date
-            if path == "/" || path.isEmpty { break }
-            path = (path as NSString).deletingLastPathComponent
+            guard path != "/", !path.isEmpty, let slash = path.lastIndex(of: "/") else { break }
+            path = slash == path.startIndex ? "/" : String(path[..<slash])
         }
     }
 

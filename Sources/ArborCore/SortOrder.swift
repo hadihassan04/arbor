@@ -38,32 +38,43 @@ public struct FileSortOrder: Hashable, Codable, Sendable {
 
     /// `size` supplies sizes the items don't carry themselves (measured folders and packages).
     public func sorted(_ items: [FileItem], size: (FileItem) -> Int64? = { $0.size }) -> [FileItem] {
-        items.sorted { a, b in
-            if foldersFirst, a.isFolder != b.isFolder { return a.isFolder }
-            let r = key == .size ? Self.cmp(size(a) ?? -1, size(b) ?? -1) : compare(a, b)
-            if r == .orderedSame {
-                return a.name.localizedStandardCompare(b.name) == .orderedAscending
-            }
-            return ascending ? r == .orderedAscending : r == .orderedDescending
-        }
-    }
-
-    private func compare(_ a: FileItem, _ b: FileItem) -> ComparisonResult {
+        guard items.count > 1 else { return items }
         switch key {
-        case .name:
-            return a.name.localizedStandardCompare(b.name)
         case .size:
-            return Self.cmp(a.size ?? -1, b.size ?? -1)
+            // Pre-extract sizes in O(N) instead of O(N log N) dictionary lookups during sort.
+            let keys = items.map { size($0) ?? -1 }
+            return sortByKey(items, keys: keys)
         case .dateModified:
-            return Self.cmp(a.dateModified ?? .distantPast, b.dateModified ?? .distantPast)
+            let keys = items.map { $0.dateModified?.timeIntervalSinceReferenceDate ?? -Double.greatestFiniteMagnitude }
+            return sortByKey(items, keys: keys)
         case .dateCreated:
-            return Self.cmp(a.dateCreated ?? .distantPast, b.dateCreated ?? .distantPast)
+            let keys = items.map { $0.dateCreated?.timeIntervalSinceReferenceDate ?? -Double.greatestFiniteMagnitude }
+            return sortByKey(items, keys: keys)
+        case .name:
+            return items.sorted { a, b in
+                if foldersFirst, a.isFolder != b.isFolder { return a.isFolder }
+                let r = a.name.localizedStandardCompare(b.name)
+                return ascending ? r == .orderedAscending : r == .orderedDescending
+            }
         case .kind:
-            return (a.kind ?? "").localizedStandardCompare(b.kind ?? "")
+            return items.sorted { a, b in
+                if foldersFirst, a.isFolder != b.isFolder { return a.isFolder }
+                let r = (a.kind ?? "").localizedStandardCompare(b.kind ?? "")
+                if r == .orderedSame { return a.name.localizedStandardCompare(b.name) == .orderedAscending }
+                return ascending ? r == .orderedAscending : r == .orderedDescending
+            }
         }
     }
 
-    private static func cmp<T: Comparable>(_ a: T, _ b: T) -> ComparisonResult {
-        a < b ? .orderedAscending : (a > b ? .orderedDescending : .orderedSame)
+    private func sortByKey<K: Comparable>(_ items: [FileItem], keys: [K]) -> [FileItem] {
+        var indices = Array(items.indices)
+        indices.sort { i, j in
+            let a = items[i], b = items[j]
+            if foldersFirst, a.isFolder != b.isFolder { return a.isFolder }
+            let ka = keys[i], kb = keys[j]
+            if ka != kb { return ascending ? ka < kb : ka > kb }
+            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+        return indices.map { items[$0] }
     }
 }

@@ -55,8 +55,8 @@ public struct TreeLayout: Sendable {
         func measure(_ id: PaneID) -> CGFloat {
             let own = size(id).height
             let c = kids(id)
-            let childrenHeight = c.isEmpty ? 0
-                : c.map { measure($0) }.reduce(0, +) + verticalGap * CGFloat(c.count - 1)
+            var childrenHeight: CGFloat = c.isEmpty ? 0 : verticalGap * CGFloat(c.count - 1)
+            for child in c { childrenHeight += measure(child) }
             let h = max(own, childrenHeight)
             blockHeight[id] = h
             return h
@@ -69,7 +69,8 @@ public struct TreeLayout: Sendable {
             frames[id] = CGRect(x: x, y: top + (block - s.height) / 2, width: s.width, height: s.height)
             let c = kids(id)
             guard !c.isEmpty else { return }
-            let childrenHeight = c.map { blockHeight[$0] ?? 0 }.reduce(0, +) + verticalGap * CGFloat(c.count - 1)
+            var childrenHeight = verticalGap * CGFloat(c.count - 1)
+            for child in c { childrenHeight += blockHeight[child] ?? 0 }
             var y = top + (block - childrenHeight) / 2
             let childX = x + s.width + horizontalGap
             for child in c {

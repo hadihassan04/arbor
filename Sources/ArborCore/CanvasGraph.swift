@@ -74,13 +74,15 @@ public struct CanvasGraph: Codable, Equatable, Sendable {
     /// Ancestors from the root down to (not including) `id`.
     public func ancestors(of id: PaneID) -> [PaneID] {
         var out: [PaneID] = [], cur = nodes[id]?.parent
-        while let p = cur { out.insert(p, at: 0); cur = nodes[p]?.parent }
+        while let p = cur { out.append(p); cur = nodes[p]?.parent }
+        out.reverse()
         return out
     }
 
     /// The child of `parent` showing `url`, if one is open.
     public func child(of parent: PaneID, showing url: URL) -> PaneID? {
-        children(of: parent).first { nodes[$0]?.url.standardizedFileURL == url.standardizedFileURL }
+        let target = url.standardizedFileURL
+        return children(of: parent).first { nodes[$0]?.url.standardizedFileURL == target }
     }
 
     @discardableResult
@@ -155,9 +157,13 @@ public struct CanvasGraph: Codable, Equatable, Sendable {
 
     /// Closes a pane and everything opened from it.
     public mutating func close(_ id: PaneID) {
-        for c in children(of: id) { close(c) }
-        nodes[id] = nil
-        order.removeAll { $0 == id }
+        var removed: Set<PaneID> = [id]
+        // `order` is topological (parents precede children), so one pass finds the whole subtree.
+        for pane in order where nodes[pane]?.parent.map(removed.contains) == true {
+            removed.insert(pane)
+        }
+        for pane in removed { nodes[pane] = nil }
+        order.removeAll { removed.contains($0) }
     }
 
     /// Re-points a pane at another folder (e.g. navigating "up"); closes its children.
