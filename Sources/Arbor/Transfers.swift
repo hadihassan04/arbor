@@ -1,4 +1,5 @@
 import AppKit
+import ArborCore
 import Darwin
 import Foundation
 import Observation
@@ -309,13 +310,7 @@ enum FileTransferEngine {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]
         guard let v = try? url.resourceValues(forKeys: keys) else { return 0 }
         if v.isSymbolicLink == true || v.isDirectory != true { return Int64(v.fileSize ?? 0) }
-        var total: Int64 = 0
-        let e = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys), options: [], errorHandler: nil)
-        while let u = e?.nextObject() as? URL {
-            if flag.isCancelled { break }
-            total += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
-        }
-        return total
+        return FolderSizer.size(of: url, isCancelled: { flag.isCancelled }) ?? 0
     }
 
     static func sameVolume(_ a: URL, _ b: URL) -> Bool {
@@ -346,6 +341,18 @@ enum FileNaming {
         numbered(url, first: 1, taken: taken) { base, n in n == 1 ? "\(base) copy" : "\(base) copy \(n)" }
     }
 
+    /// Picks the first unused URL in `folder` by trying `make(base, n)` for `n = first, first + 1, …`.
+    static func uniqueURL(in folder: URL, base: String, ext: String, first: Int = 1,
+                          taken: Set<String> = [], make: (String, Int) -> String) -> URL {
+        let suffix = ext.isEmpty ? "" : ".\(ext)"
+        var n = first
+        while true {
+            let candidate = folder.appendingPathComponent(make(base, n) + suffix)
+            if !taken.contains(candidate.path), !FileTransferEngine.exists(candidate) { return candidate }
+            n += 1
+        }
+    }
+
     private static func numbered(_ url: URL, first: Int, taken: Set<String>, make: (String, Int) -> String) -> URL {
         let folder = url.deletingLastPathComponent()
         let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])).map {
@@ -353,13 +360,7 @@ enum FileNaming {
         } ?? false
         let ext = isDir ? "" : url.pathExtension
         let base = ext.isEmpty ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
-        var n = first
-        while true {
-            let name = make(base, n) + (ext.isEmpty ? "" : ".\(ext)")
-            let candidate = folder.appendingPathComponent(name)
-            if !taken.contains(candidate.path), !FileTransferEngine.exists(candidate) { return candidate }
-            n += 1
-        }
+        return uniqueURL(in: folder, base: base, ext: ext, first: first, taken: taken, make: make)
     }
 }
 

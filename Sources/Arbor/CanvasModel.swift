@@ -72,7 +72,16 @@ final class CanvasModel {
     var workspaceName: String?
     /// Bumped when appearance settings change so layout-dependent views re-evaluate.
     private(set) var settingsRevision = 0
-    @ObservationIgnored private var settingsObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
+    @ObservationIgnored private var lastAppearance = AppearanceSnapshot()
+
+    private struct AppearanceSnapshot: Equatable {
+        let paneWidth = Metrics.paneWidth
+        let rowHeight = Metrics.rowHeight
+        let lineWidth = Metrics.lineWidth
+        let branchColors = Metrics.branchColorsEnabled
+        let showBranchLines = Metrics.showBranchLines
+    }
 
     let layoutEngine = TreeLayout()
 
@@ -87,11 +96,23 @@ final class CanvasModel {
         observeSettings()
     }
 
+    deinit {
+        if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+        zoomEndTask?.cancel()
+    }
+
     private func observeSettings() {
+        lastAppearance = AppearanceSnapshot()
         settingsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.settingsRevision &+= 1 }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let current = AppearanceSnapshot()
+                guard current != self.lastAppearance else { return }
+                self.lastAppearance = current
+                self.settingsRevision &+= 1
+            }
         }
     }
 
@@ -257,6 +278,12 @@ final class CanvasModel {
         if panes.keys.contains(where: { graph[$0] == nil }) {
             panes = panes.filter { graph[$0.key] != nil }
         }
+        if manualOffsets.keys.contains(where: { graph[$0] == nil }) {
+            manualOffsets = manualOffsets.filter { graph[$0.key] != nil }
+        }
+        if customSizes.keys.contains(where: { graph[$0] == nil }) {
+            customSizes = customSizes.filter { graph[$0.key] != nil }
+        }
         let gone = previews.keys.filter { graph[$0] == nil }
         guard !gone.isEmpty else { return }
         for id in gone { previews[id]?.teardown(); previews[id] = nil }
@@ -266,6 +293,8 @@ final class CanvasModel {
     private func removeAllPanes() {
         graph.removeAll()
         panes = [:]
+        manualOffsets = [:]
+        customSizes = [:]
         removeAllPreviews()
     }
 
@@ -558,9 +587,7 @@ final class CanvasModel {
     }
 
     func branchColor(_ branch: Int) -> Color {
-        guard Metrics.branchColorsEnabled else { return Color.secondary }
-        let c = BranchPalette.color(for: branch)
-        return Color(.sRGB, red: c.r, green: c.g, blue: c.b)
+        BranchPalette.swiftUIColor(for: branch, enabled: Metrics.branchColorsEnabled)
     }
 
     func color(of pane: PaneID) -> Color { branchColor(graph[pane]?.branch ?? 0) }
@@ -651,4 +678,12 @@ final class CanvasModel {
     /// The active pane when it is a preview.
     var activePreview: PreviewState? { activePane.flatMap { previews[$0] } }
     var activeTitle: String { active?.title ?? activePreview?.title ?? "Arbor" }
+}
+
+extension BranchPalette {
+    static func swiftUIColor(for branch: Int, enabled: Bool) -> Color {
+        guard enabled else { return .secondary }
+        let c = color(for: branch)
+        return Color(.sRGB, red: c.r, green: c.g, blue: c.b)
+    }
 }

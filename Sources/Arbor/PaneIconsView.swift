@@ -28,6 +28,11 @@ extension PaneView {
         GeometryReader { geo in
             let grid = IconGrid(width: geo.size.width, thumbnail: pane.thumbnailSize)
             let branches = model.childBranchColors(of: pane.id)
+            let selection = pane.selection
+            let active = isActive
+            let renaming = pane.renaming
+            let drop = dropRow
+            let cut = FileClipboard.cutItems
             ScrollViewReader { proxy in
                 followingCursor(proxy) {
                     LazyVGrid(
@@ -36,7 +41,26 @@ extension PaneView {
                         spacing: IconGrid.spacing
                     ) {
                         ForEach(pane.visibleItems) { item in
-                            iconCell(item, grid: grid, branch: branches(item)).id(item.url)
+                            PaneIconCell(
+                                item: item,
+                                thumbnail: grid.thumbnail,
+                                cellHeight: grid.cellHeight,
+                                branch: branches(item),
+                                isSelected: selection.contains(item.url),
+                                isActive: active,
+                                isDropTarget: drop == item.url,
+                                isCut: cut.contains(item.url),
+                                isRenaming: renaming == item.url,
+                                renameView: {
+                                    AnyView(renameField(item)
+                                        .textFieldStyle(.roundedBorder)
+                                        .controlSize(.small)
+                                        .multilineTextAlignment(.center))
+                                },
+                                interactions: { itemInteractions(item) }
+                            )
+                            .equatable()
+                            .id(item.url)
                         }
                     }
                     .padding(IconGrid.padding)
@@ -44,39 +68,57 @@ extension PaneView {
             }
         }
     }
+}
 
-    private func iconCell(_ item: FileItem, grid: IconGrid, branch: Color?) -> some View {
-        let selected = pane.selection.contains(item.url)
-        return VStack(spacing: 3) {
-            FileThumbnail(item: item, size: grid.thumbnail)
+/// One cell in the icon grid. `Equatable` so selection/drop/focus changes only re-evaluate
+/// affected cells.
+private struct PaneIconCell: View, Equatable {
+    let item: FileItem
+    let thumbnail: CGFloat
+    let cellHeight: CGFloat
+    let branch: Color?
+    let isSelected: Bool
+    let isActive: Bool
+    let isDropTarget: Bool
+    let isCut: Bool
+    let isRenaming: Bool
+    let renameView: () -> AnyView
+    let interactions: () -> ItemInteractions
+
+    nonisolated static func == (a: PaneIconCell, b: PaneIconCell) -> Bool {
+        if a.isRenaming || b.isRenaming { return false }
+        return a.item == b.item && a.thumbnail == b.thumbnail && a.cellHeight == b.cellHeight
+            && a.branch == b.branch && a.isSelected == b.isSelected && a.isActive == b.isActive
+            && a.isDropTarget == b.isDropTarget && a.isCut == b.isCut
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            FileThumbnail(item: item, size: thumbnail)
                 .padding(IconGrid.thumbnailInset)
                 .background {
                     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    if dropRow == item.url {
+                    if isDropTarget {
                         shape.strokeBorder(Color.accentColor, lineWidth: 2)
                             .background(Color.accentColor.opacity(0.18), in: shape)
-                    } else if selected {
+                    } else if isSelected {
                         shape.fill(Color.primary.opacity(isActive ? 0.14 : 0.08))
                     } else if let branch {
                         shape.fill(branch.opacity(0.28))
                     }
                 }
-            iconLabel(item, selected: selected)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            label.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .opacity(FileClipboard.cutItems.contains(item.url) ? 0.45 : 1)
+        .opacity(isCut ? 0.45 : 1)
         .frame(maxWidth: .infinity)
-        .frame(height: grid.cellHeight, alignment: .top)
+        .frame(height: cellHeight, alignment: .top)
         .help(item.name)
-        .modifier(itemInteractions(item))
+        .modifier(interactions())
     }
 
-    @ViewBuilder private func iconLabel(_ item: FileItem, selected: Bool) -> some View {
-        if pane.renaming == item.url {
-            renameField(item)
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.small)
-                .multilineTextAlignment(.center)
+    @ViewBuilder private var label: some View {
+        if isRenaming {
+            renameView()
         } else {
             Text(item.name)
                 .font(.system(size: 11))
@@ -86,12 +128,12 @@ extension PaneView {
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)
                 .background {
-                    if selected {
+                    if isSelected {
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .fill(Color.accentColor.opacity(isActive ? 0.85 : 0.35))
                     }
                 }
-                .foregroundStyle(selected && isActive ? Color.white : Color.primary)
+                .foregroundStyle(isSelected && isActive ? Color.white : Color.primary)
         }
     }
 }

@@ -53,12 +53,13 @@ final class ThumbnailCache {
     /// has none, or when the calling task was cancelled (e.g. the cell scrolled away).
     func thumbnail(for key: ThumbnailKey) async -> NSImage? {
         if let hit = cached(key) { return hit }
-        let image = await Self.generate(key)
+        let cg = await Self.generate(key)
         // A cancelled request comes back empty; don't remember that as "no thumbnail".
-        if image == nil && Task.isCancelled { return nil }
-        let cost = image.map { $0.bytesPerRow * $0.height } ?? 64
-        cache.setObject(Entry(image.map { NSImage(cgImage: $0, size: .zero) }), forKey: key.cacheKey as NSString, cost: cost)
-        return cached(key) ?? nil
+        if cg == nil && Task.isCancelled { return nil }
+        let ns = cg.map { NSImage(cgImage: $0, size: .zero) }
+        let cost = cg.map { $0.bytesPerRow * $0.height } ?? 64
+        cache.setObject(Entry(ns), forKey: key.cacheKey as NSString, cost: cost)
+        return ns
     }
 
     /// Drops everything (e.g. on memory pressure; NSCache also evicts by itself).
@@ -85,8 +86,8 @@ final class ThumbnailCache {
     }
 }
 
-/// Carries a non-Sendable Quick Look request into the cancellation handler.
-private final class UncheckedBox<T>: @unchecked Sendable {
+/// Carries a non-Sendable value across isolation boundaries when handoff is safe.
+final class UncheckedBox<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
 }
@@ -135,7 +136,7 @@ struct FileThumbnail: View {
                 .shadow(color: .black.opacity(0.18), radius: size > 40 ? 2 : 0.5, y: size > 40 ? 1 : 0)
                 .padding(size > 40 ? 3 : 1)
         } else {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
+            Image(nsImage: FileIconCache.icon(for: item.url, modified: item.dateModified))
                 .resizable()
                 .interpolation(.high)
                 .aspectRatio(contentMode: .fit)

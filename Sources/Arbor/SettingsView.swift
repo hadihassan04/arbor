@@ -41,7 +41,7 @@ private struct GeneralSettings: View {
     @ViewState private var viewer = GeneralSettings.lookupViewer()
     @ViewState private var viewerStatus = ""
     @ViewState private var accessGranted = FullDiskAccess.isGranted
-    @State private var grantProbe = ScreenRectProbe()
+    @ViewState private var grantProbe = ScreenRectProbe()
 
     var body: some View {
         Form {
@@ -92,9 +92,7 @@ private struct GeneralSettings: View {
         }
         .formStyle(.grouped)
         .frame(width: SettingsView.size.width, height: SettingsView.size.height)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            accessGranted = FullDiskAccess.isGranted
-        }
+        .onAppActivate { accessGranted = FullDiskAccess.isGranted }
     }
 
     private var updatesSection: some View {
@@ -256,7 +254,7 @@ private struct AppearanceSettings: View {
 
     private var isDefault: Bool {
         paneWidth == AppearanceDefaults.paneWidth && density == AppearanceDefaults.density
-            && lineWidth == AppearanceDefaults.lineWidth && branchColors && showLines && !showHidden
+            && lineWidth == AppearanceDefaults.lineWidth && branchColors && showLines && !showHidden && !showFolderSize
             && prefs.viewMode == .list && prefs.thumbnailSize == IconGrid.defaultThumbnail && !prefs.largeListIcons
     }
 
@@ -267,6 +265,7 @@ private struct AppearanceSettings: View {
         branchColors = true
         showLines = true
         showHidden = false
+        showFolderSize = false
         prefs.viewMode = .list
         prefs.thumbnailSize = IconGrid.defaultThumbnail
         prefs.largeListIcons = false
@@ -294,9 +293,7 @@ struct AppearancePreview: View {
     }
 
     private func color(branch: Int) -> Color {
-        guard branchColors else { return Color.secondary }
-        let c = BranchPalette.color(for: branch)
-        return Color(.sRGB, red: c.r, green: c.g, blue: c.b)
+        BranchPalette.swiftUIColor(for: branch, enabled: branchColors)
     }
 
     var body: some View {
@@ -353,10 +350,13 @@ struct AppearancePreview: View {
 
 /// The dotted canvas ground behind the preview.
 private struct PreviewGround: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let isDark = colorScheme == .dark
         Canvas { ctx, size in
             let spacing: CGFloat = 12
-            let tile = DotTile.image(spacing: spacing, radius: 0.8)
+            let tile = DotTile.image(spacing: spacing, radius: 0.8, isDark: isDark)
             ctx.fill(Path(CGRect(origin: .zero, size: size)),
                      with: .tiledImage(tile, origin: CGPoint(x: -spacing / 2, y: -spacing / 2),
                                        sourceRect: CGRect(x: 0, y: 0, width: 1, height: 1), scale: 1))
@@ -365,6 +365,7 @@ private struct PreviewGround: View {
     }
 }
 
+@MainActor
 struct PreviewItem: Identifiable {
     let id = UUID()
     let name: String
@@ -461,9 +462,7 @@ private struct PreviewPane: View {
             .clipped()
         }
         .frame(width: width)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(accent.opacity(0.55), lineWidth: 1.5))
-        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+        .paneCard(accent: accent, isActive: false)
     }
 
     private var listRows: some View {

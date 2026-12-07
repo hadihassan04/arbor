@@ -144,13 +144,7 @@ extension PaneWindowController {
         model.openFolder(item, from: pane.id, pin: true)
         if let child = model.active, child.id != pane.id, child.selection.isEmpty {
             if child.visibleItems.isEmpty {
-                // Still loading: select the first row once it arrives.
-                Task { @MainActor in
-                    for _ in 0..<20 where child.visibleItems.isEmpty {
-                        try? await Task.sleep(for: .milliseconds(25))
-                    }
-                    if child.selection.isEmpty { child.selectFirst() }
-                }
+                child.selectFirstOnLoad = true
             } else {
                 child.selectFirst()
             }

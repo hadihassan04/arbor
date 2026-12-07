@@ -23,7 +23,6 @@ struct PreviewPaneView: View {
         .paneCard(accent: model.color(of: preview.id), isActive: isActive)
         .simultaneousGesture(TapGesture().onEnded { model.activatePreview(preview.id) })
         .contextMenu { PreviewMenu(model: model, preview: preview) }
-        .background(PaneWindowBridge(model: model))
     }
 
     // MARK: Header
@@ -39,8 +38,7 @@ struct PreviewPaneView: View {
             .buttonStyle(.paneHeader)
             .help(isPinned ? "Unpin: follow the selection again" : "Pin: keep this preview when the selection changes")
             Spacer(minLength: 0)
-            Image(nsImage: NSWorkspace.shared.icon(forFile: preview.url.path))
-                .resizable().frame(width: 18, height: 18)
+            FileIcon(url: preview.url, size: 18)
             Text(preview.title).font(.headline).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
             Text(preview.info).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
@@ -89,9 +87,7 @@ struct PreviewPaneView: View {
     }
 
     private var placeholder: some View {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: preview.url.path))
-            .resizable()
-            .frame(width: 96, height: 96)
+        FileIcon(url: preview.url, size: 96)
             .opacity(0.8)
     }
 }

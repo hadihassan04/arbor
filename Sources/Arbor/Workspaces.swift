@@ -23,6 +23,15 @@ final class WorkspaceLibrary {
         persist()
     }
 
+    func replace(_ id: UUID, with snapshot: WorkspaceSnapshot) {
+        if let i = items.firstIndex(where: { $0.id == id }) {
+            items[i] = snapshot
+        } else {
+            items.append(snapshot)
+        }
+        persist()
+    }
+
     func delete(_ id: UUID) {
         items.removeAll { $0.id == id }
         persist()

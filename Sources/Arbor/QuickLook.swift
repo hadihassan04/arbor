@@ -238,30 +238,3 @@ enum QuickLook {
         panel.currentPreviewItemIndex = 0
     }
 }
-
-/// Invisible view that installs the window's `PaneWindowController`.
-/// Placed in the background of each pane; installing is idempotent per window.
-struct PaneWindowBridge: NSViewRepresentable {
-    let model: CanvasModel
-
-    func makeNSView(context: Context) -> BridgeView {
-        let v = BridgeView()
-        v.model = model
-        return v
-    }
-
-    func updateNSView(_ nsView: BridgeView, context: Context) {
-        nsView.model = model
-    }
-
-    final class BridgeView: NSView {
-        weak var model: CanvasModel?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let window, let model { PaneWindowController.install(in: window, model: model) }
-        }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-}

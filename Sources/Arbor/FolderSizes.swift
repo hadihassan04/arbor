@@ -14,7 +14,7 @@ import Foundation
 @MainActor enum FolderSizeStore {
     static var cache = load()
 
-    private static let maxSaved = 20_000
+    nonisolated private static let maxSaved = 20_000
     private static var pendingSave: Task<Void, Never>?
 
     private static var fileURL: URL {
@@ -39,9 +39,9 @@ import Foundation
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
             pendingSave = nil
-            let data = encoded()
+            let snapshot = cache
             let url = fileURL
-            Task.detached(priority: .utility) { write(data, to: url) }
+            Task.detached(priority: .utility) { write(encode(snapshot), to: url) }
         }
     }
 
@@ -50,13 +50,13 @@ import Foundation
         guard let task = pendingSave else { return }
         task.cancel()
         pendingSave = nil
-        write(encoded(), to: fileURL)
+        write(encode(cache), to: fileURL)
     }
 
-    private static func encoded() -> Data? {
-        var snapshot = cache
-        snapshot.prune(keeping: maxSaved)
-        return try? JSONEncoder().encode(snapshot)
+    nonisolated private static func encode(_ snapshot: FolderSizeCache) -> Data? {
+        var copy = snapshot
+        copy.prune(keeping: maxSaved)
+        return try? JSONEncoder().encode(copy)
     }
 
     nonisolated private static func write(_ data: Data?, to url: URL) {
@@ -92,12 +92,21 @@ extension PaneState {
         case wait(TimeInterval)
     }
 
-    /// Folders and packages whose size this pane shows, rows on screen order first.
+    /// Folders and packages whose size this pane shows, visible rows first, deduplicated.
     /// Symlinks are left out: their target is measured where it lives.
     private var foldersToSize: [URL] {
         let skipped = Self.protectedPaths(outside: url)
-        return (visibleItems + items).filter { $0.isDirectory && !$0.isSymlink }.map(\.url)
-            .filter { skipped.isEmpty || !Self.isInside($0.standardizedFileURL.path, skipped) }
+        var seen: Set<URL> = []
+        var result: [URL] = []
+        func consider(_ item: FileItem) {
+            guard item.isDirectory, !item.isSymlink, seen.insert(item.url).inserted else { return }
+            if skipped.isEmpty || !Self.isInside(item.url.standardizedFileURL.path, skipped) {
+                result.append(item.url)
+            }
+        }
+        visibleItems.forEach(consider)
+        items.forEach(consider)
+        return result
     }
 
     /// Without Full Disk Access, reading Desktop, Documents, Music and the other protected
@@ -105,9 +114,8 @@ extension PaneState {
     /// leaves them out, except the protected folder this pane is already in (the user opened it).
     static func protectedPaths(outside root: URL) -> Set<String> {
         guard !AccessGate.shared.granted else { return [] }
-        let users = FileManager.default.homeDirectoryForCurrentUser.deletingLastPathComponent().path
         let rootPath = root.standardizedFileURL.path
-        return Set(FullDiskAccess.protectedFolders.map { "\(users)/\($0)" }.filter { !isInside(rootPath, [$0]) })
+        return Set(FullDiskAccess.protectedPaths.filter { !isInside(rootPath, [$0]) })
     }
 
     private static func isInside(_ path: String, _ folders: Set<String>) -> Bool {
@@ -184,9 +192,11 @@ extension PaneState {
                     guard let bytes, !Task.isCancelled else { break }
                     FolderSizeStore.record(bytes, for: folder, measuredAt: started, duration: Date().timeIntervalSince(started))
                     guard let pane = self, pane.url == root else { break }
-                    var sizes = pane.folderSizes
-                    sizes[folder] = bytes
-                    pane.setFolderSizes(sizes)
+                    if pane.folderSizes[folder] != bytes {
+                        var sizes = pane.folderSizes
+                        sizes[folder] = bytes
+                        pane.setFolderSizes(sizes)
+                    }
                 }
             }
             if let self, self.sizeJob.generation == generation { self.sizeJob.task = nil }

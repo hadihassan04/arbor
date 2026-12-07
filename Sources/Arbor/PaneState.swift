@@ -7,6 +7,7 @@ import Observation
 final class PaneState {
     let id: PaneID
     private(set) var url: URL
+    private(set) var title: String
     private(set) var items: [FileItem] = [] { didSet { sortedItems = nil } }
     private(set) var isLoading = false
     private(set) var error: String?
@@ -60,9 +61,15 @@ final class PaneState {
     @ObservationIgnored var sizeJob = SizeJob()
     @ObservationIgnored var sizeWatcher: FileWatcher?
 
+    /// When set, selects the first item as soon as the folder finishes loading.
+    @ObservationIgnored var selectFirstOnLoad = false
+    /// Numbers async sorts so an older sort can't overwrite a newer one.
+    @ObservationIgnored private var sortGeneration = 0
+
     init(id: PaneID, url: URL, showHidden: Bool) {
         self.id = id
         self.url = url
+        self.title = FileManager.default.displayName(atPath: url.path)
         self.showHidden = showHidden
         reload()
         watch()
@@ -79,16 +86,14 @@ final class PaneState {
         return total
     }
 
-    var title: String {
-        url.path == "/" ? (FileManager.default.displayName(atPath: "/")) : FileManager.default.displayName(atPath: url.path)
-    }
-
     func retarget(_ newURL: URL) {
         url = newURL
+        title = FileManager.default.displayName(atPath: newURL.path)
         selection = []
         cursor = nil
         renaming = nil
         scrollY = 0
+        selectFirstOnLoad = false
         sizeJob.cancel()
         folderSizes = [:]
         reload()
@@ -165,14 +170,30 @@ final class PaneState {
     }
 
     func recompute() {
-        let all: [FileItem]
         if let sortedItems {
-            all = sortedItems
-        } else {
-            let sizes = folderSizes
-            all = sort.sorted(items) { $0.size ?? sizes[$0.url] }
-            sortedItems = all
+            applyVisible(from: sortedItems)
+            return
         }
+        if items.count <= 500 {
+            let sizes = folderSizes
+            let all = sort.sorted(items) { $0.size ?? sizes[$0.url] }
+            sortedItems = all
+            applyVisible(from: all)
+            return
+        }
+        sortGeneration &+= 1
+        let gen = sortGeneration, snapshot = items, order = sort, sizes = folderSizes
+        Task {
+            let all = await Task.detached(priority: .userInitiated) {
+                order.sorted(snapshot) { $0.size ?? sizes[$0.url] }
+            }.value
+            guard gen == self.sortGeneration, order == self.sort else { return }
+            self.sortedItems = all
+            self.applyVisible(from: all)
+        }
+    }
+
+    private func applyVisible(from all: [FileItem]) {
         let q = FilterQuery(filterText)
         let sorted = q.isEmpty ? all : all.filter(q.matches)
         var index = [URL: Int](minimumCapacity: sorted.count)
@@ -183,6 +204,10 @@ final class PaneState {
         if !selection.isEmpty {
             let kept = selection.filter { index[$0] != nil }
             if kept.count != selection.count { selection = kept }
+        }
+        if selectFirstOnLoad, !sorted.isEmpty {
+            selectFirstOnLoad = false
+            if selection.isEmpty { selectFirst() }
         }
     }
 

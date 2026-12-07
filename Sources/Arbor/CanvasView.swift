@@ -16,15 +16,17 @@ struct CanvasView: View {
     @ViewState private var dragStart: CGSize?
     @ViewState private var pinchStart: CGFloat?
     @ViewState private var monitor = EventMonitor()
+    @ViewState private var canvasProbe = ScreenRectProbe()
 
     var body: some View {
         GeometryReader { geo in
             let frames = model.frames
             ZStack(alignment: .topLeading) {
                 CanvasBackground(
+                    model: model,
+                    frames: frames,
                     zoom: model.zoom,
-                    offset: model.offset,
-                    connectors: model.connectors(frames: frames)
+                    offset: model.offset
                 )
                 .contentShape(Rectangle())
                 .gesture(panGesture)
@@ -36,10 +38,11 @@ struct CanvasView: View {
                     .offset(model.offset)
             }
             .clipped()
+            .background(ScreenRectReader(probe: canvasProbe))
             .gesture(magnifyGesture)
             .onAppear {
                 viewSize = geo.size
-                monitor.install(model: model, frameInWindow: { geo.frame(in: .global) })
+                monitor.install(model: model, probe: canvasProbe)
             }
             .onChange(of: geo.size) { _, s in viewSize = s }
             .onDisappear { monitor.remove() }
@@ -115,31 +118,37 @@ struct PaneLayer: View, Equatable {
 }
 
 /// Dots and branch lines, drawn in screen space at viewport size.
+/// Reads `model.connectors(frames:)` inside its own body so scrolling a pane's list
+/// only redraws this background canvas, not `CanvasView` or `PaneLayer`.
 struct CanvasBackground: View {
+    let model: CanvasModel
+    let frames: [PaneID: CGRect]
     let zoom: CGFloat
     let offset: CGSize
-    let connectors: [CanvasModel.Connector]
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let connectors = model.connectors(frames: frames)
+        let isDark = colorScheme == .dark
         Canvas { ctx, size in
-            drawDots(&ctx, size)
-            drawLines(&ctx)
+            drawDots(&ctx, size, isDark: isDark)
+            drawLines(&ctx, connectors: connectors)
         }
     }
 
-    private func drawDots(_ ctx: inout GraphicsContext, _ size: CGSize) {
+    private func drawDots(_ ctx: inout GraphicsContext, _ size: CGSize, isDark: Bool) {
         var spacing: CGFloat = 24 * zoom
         while spacing < 14 { spacing *= 2 }
         let r = max(0.8, 1.1 * min(zoom, 1.5))
         // One dot per tile, repeated by the GPU instead of tens of thousands of paths.
-        let tile = DotTile.image(spacing: spacing, radius: r)
+        let tile = DotTile.image(spacing: spacing, radius: r, isDark: isDark)
         let origin = CGPoint(x: offset.width.truncatingRemainder(dividingBy: spacing) - spacing / 2,
                              y: offset.height.truncatingRemainder(dividingBy: spacing) - spacing / 2)
         ctx.fill(Path(CGRect(origin: .zero, size: size)),
                  with: .tiledImage(tile, origin: origin, sourceRect: CGRect(x: 0, y: 0, width: 1, height: 1), scale: 1))
     }
 
-    private func drawLines(_ ctx: inout GraphicsContext) {
+    private func drawLines(_ ctx: inout GraphicsContext, connectors: [CanvasModel.Connector]) {
         guard Metrics.showBranchLines else { return }
         let width = max(1.0, Metrics.lineWidth * min(zoom, 1.6))
         for c in connectors {
@@ -164,17 +173,18 @@ extension NSColor {
     }
 }
 
-/// Caches the small dot tile images by (spacing, radius), rounded to avoid churn.
+/// Caches the small dot tile images by (spacing, radius, colorScheme), rounded to avoid churn.
 @MainActor
 enum DotTile {
     private static var cache: [Int: Image] = [:]
 
-    static func image(spacing: CGFloat, radius: CGFloat) -> Image {
-        let key = Int((spacing * 4).rounded()) << 8 | Int((radius * 10).rounded())
+    static func image(spacing: CGFloat, radius: CGFloat, isDark: Bool) -> Image {
+        let key = (Int((spacing * 4).rounded()) << 9) | (Int((radius * 10).rounded()) << 1) | (isDark ? 1 : 0)
         if let img = cache[key] { return img }
         let s = max(2, spacing)
+        let dotColor = (isDark ? NSColor.white : NSColor.black).withAlphaComponent(isDark ? 0.19 : 0.17)
         let ns = NSImage(size: NSSize(width: s, height: s), flipped: false) { rect in
-            NSColor.secondaryLabelColor.withAlphaComponent(0.35).setFill()
+            dotColor.setFill()
             NSBezierPath(ovalIn: NSRect(x: rect.midX - radius, y: rect.midY - radius,
                                         width: radius * 2, height: radius * 2)).fill()
             return true
@@ -192,43 +202,43 @@ enum DotTile {
 final class EventMonitor {
     private var token: Any?
 
-    func install(model: CanvasModel, frameInWindow: @escaping @MainActor () -> CGRect) {
+    func install(model: CanvasModel, probe: ScreenRectProbe) {
         remove()
-        token = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { event in
-            // Copy the Sendable bits out of the (non-Sendable) event before hopping isolation.
-            guard let contentHeight = event.window?.contentView?.bounds.height else { return event }
-            let s = ScrollInput(
-                location: CGPoint(x: event.locationInWindow.x, y: contentHeight - event.locationInWindow.y),
-                dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
-                precise: event.hasPreciseScrollingDeltas,
-                command: event.modifierFlags.contains(.command)
-            )
-            let consumed = MainActor.assumeIsolated { Self.handle(s, model: model, canvas: frameInWindow()) }
+        token = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak model, weak probe] event in
+            let consumed = MainActor.assumeIsolated { () -> Bool in
+                guard let model, let view = probe?.view, let win = view.window,
+                      event.window === win, let contentHeight = win.contentView?.bounds.height else { return false }
+                let rectInWin = view.convert(view.bounds, to: nil)
+                // Flip AppKit bottom-left window coordinates to SwiftUI top-left coordinates.
+                let canvas = CGRect(x: rectInWin.minX, y: contentHeight - rectInWin.maxY,
+                                    width: rectInWin.width, height: rectInWin.height)
+                let loc = CGPoint(x: event.locationInWindow.x, y: contentHeight - event.locationInWindow.y)
+                return Self.handle(
+                    location: loc, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
+                    precise: event.hasPreciseScrollingDeltas,
+                    command: event.modifierFlags.contains(.command),
+                    model: model, canvas: canvas)
+            }
             return consumed ? nil : event
         }
     }
 
-    private struct ScrollInput: Sendable {
-        let location: CGPoint // window content space, top-left origin
-        let dx: CGFloat, dy: CGFloat
-        let precise: Bool, command: Bool
-    }
-
     /// Returns true when the scroll was used for canvas pan/zoom.
-    private static func handle(_ s: ScrollInput, model: CanvasModel, canvas: CGRect) -> Bool {
-        guard canvas.contains(s.location) else { return false }
-        let p = CGPoint(x: s.location.x - canvas.minX, y: s.location.y - canvas.minY)
-        if s.command {
-            model.setZoom(model.zoom * (1 + s.dy * (s.precise ? 0.01 : 0.1)), around: p)
+    private static func handle(location: CGPoint, dx: CGFloat, dy: CGFloat, precise: Bool, command: Bool,
+                               model: CanvasModel, canvas: CGRect) -> Bool {
+        guard canvas.contains(location) else { return false }
+        let p = CGPoint(x: location.x - canvas.minX, y: location.y - canvas.minY)
+        if command {
+            model.setZoom(model.zoom * (1 + dy * (precise ? 0.01 : 0.1)), around: p)
             return true
         }
         // Over a pane? Let the pane scroll its list.
         let canvasPoint = CGPoint(x: (p.x - model.offset.width) / model.zoom,
                                   y: (p.y - model.offset.height) / model.zoom)
         if model.frames.values.contains(where: { $0.contains(canvasPoint) }) { return false }
-        let scale: CGFloat = s.precise ? 1 : 10
-        model.offset.width += s.dx * scale
-        model.offset.height += s.dy * scale
+        let scale: CGFloat = precise ? 1 : 10
+        model.offset.width += dx * scale
+        model.offset.height += dy * scale
         return true
     }
 
