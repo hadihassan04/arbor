@@ -3,23 +3,16 @@ import SwiftUI
 
 /// Placed inside a ScrollView's content: makes the enclosing NSScrollView use thin overlay
 /// scroll bars that float over the rows, even with "Show scroll bars: Always", so they never
-/// take width from the content. They fade in while scrolling and when `flash` turns true
-/// (the pointer entered the pane), and fade out on their own.
+/// take width from the content. They fade in on hover/scroll via AppKit tracking without
+/// triggering any SwiftUI re-renders.
 struct OverlayScrollers: NSViewRepresentable {
-    var flash: Bool
-
     func makeNSView(context: Context) -> ProbeView { ProbeView() }
-
-    func updateNSView(_ view: ProbeView, context: Context) {
-        view.apply()
-        if flash, !context.coordinator.flashed { view.enclosingScrollView?.flashScrollers() }
-        context.coordinator.flashed = flash
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    final class Coordinator { var flashed = false }
+    func updateNSView(_ view: ProbeView, context: Context) { view.apply() }
 
     final class ProbeView: NSView {
+        private weak var trackedScroll: NSScrollView?
+        private var trackingArea: NSTrackingArea?
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override init(frame: NSRect) {
@@ -32,16 +25,36 @@ struct OverlayScrollers: NSViewRepresentable {
 
         required init?(coder: NSCoder) { fatalError() }
 
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil, let area = trackingArea {
+                trackedScroll?.removeTrackingArea(area)
+                trackingArea = nil
+                trackedScroll = nil
+            }
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             apply()
         }
 
+        override func mouseEntered(with event: NSEvent) {
+            enclosingScrollView?.flashScrollers()
+        }
+
         @objc private func styleChanged() { DispatchQueue.main.async { self.apply() } }
 
         func apply() {
-            guard let scroll = enclosingScrollView, scroll.scrollerStyle != .overlay else { return }
-            scroll.scrollerStyle = .overlay
+            guard let scroll = enclosingScrollView else { return }
+            if scroll.scrollerStyle != .overlay { scroll.scrollerStyle = .overlay }
+            if trackedScroll !== scroll {
+                if let area = trackingArea { trackedScroll?.removeTrackingArea(area) }
+                let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+                scroll.addTrackingArea(area)
+                trackedScroll = scroll
+                trackingArea = area
+            }
         }
     }
 }

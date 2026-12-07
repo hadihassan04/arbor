@@ -89,10 +89,31 @@ final class AccessGuide {
         carried?.dismiss(); carried = nil
         guard let panel else { return }
         self.panel = nil; hosting = nil
+        Self.fadeOut(panel)
+    }
+
+    static func fadeOut(_ window: NSWindow) {
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.2
-            panel.animator().alphaValue = 0
-        }, completionHandler: { panel.orderOut(nil) })
+            window.animator().alphaValue = 0
+        }, completionHandler: {
+            MainActor.assumeIsolated { window.orderOut(nil) }
+        })
+    }
+
+    static func makePanel<T: NSPanel>(_ type: T.Type, frame: NSRect, level: NSWindow.Level,
+                                      ignoresMouse: Bool = false) -> T {
+        let p = T(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.hidesOnDeactivate = false
+        p.level = level
+        p.ignoresMouseEvents = ignoresMouse
+        p.collectionBehavior = ignoresMouse
+            ? [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+            : [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        return p
     }
 
     func relaunch() { FullDiskAccess.relaunch() }
@@ -258,17 +279,10 @@ final class AccessGuide {
             .sizeThatFits(in: CGSize(width: 2000, height: 2000))
         size = NSSize(width: ceil(measured.width), height: ceil(measured.height))
         host.frame = NSRect(origin: .zero, size: size)
-        let p = SidecarPanel(contentRect: NSRect(origin: .zero, size: size),
-                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let p = Self.makePanel(SidecarPanel.self, frame: NSRect(origin: .zero, size: size), level: .floating)
         p.contentView = host
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hasShadow = false
-        p.level = .floating
-        p.hidesOnDeactivate = false
         p.isMovable = false
         p.becomesKeyOnlyIfNeeded = true
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         p.alphaValue = 0
         panel = p
         hosting = host
@@ -360,23 +374,23 @@ final class IconFlight {
         scale = rect.width / Self.base
         window = Self.overlay(covering: rect.insetBy(dx: -60, dy: -60))
         build(ghostHand: false)
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        mover.position = local(NSPoint(x: rect.midX, y: rect.midY))
         let lifted = scale * 1.05
-        mover.transform = CATransform3DMakeScale(lifted, lifted, 1)
-        icon.shadowOpacity = 0.32
-        icon.shadowRadius = 14
-        let up = CABasicAnimation(keyPath: "transform.scale")
-        up.fromValue = scale; up.toValue = lifted
-        let shadow = CABasicAnimation(keyPath: "shadowOpacity")
-        shadow.fromValue = 0; shadow.toValue = 0.32
-        for a in [up, shadow] {
-            a.duration = 0.22
-            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        Self.withoutAnimations {
+            mover.position = local(NSPoint(x: rect.midX, y: rect.midY))
+            mover.transform = CATransform3DMakeScale(lifted, lifted, 1)
+            icon.shadowOpacity = 0.32
+            icon.shadowRadius = 14
+            let up = CABasicAnimation(keyPath: "transform.scale")
+            up.fromValue = scale; up.toValue = lifted
+            let shadow = CABasicAnimation(keyPath: "shadowOpacity")
+            shadow.fromValue = 0; shadow.toValue = 0.32
+            for a in [up, shadow] {
+                a.duration = 0.22
+                a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            }
+            mover.add(up, forKey: "lift")
+            icon.add(shadow, forKey: "lift")
         }
-        mover.add(up, forKey: "lift")
-        icon.add(shadow, forKey: "lift")
-        CATransaction.commit()
         scale = lifted
         window.orderFrontRegardless()
     }
@@ -385,58 +399,52 @@ final class IconFlight {
     func land(on dest: NSRect, duration: CFTimeInterval = 0.7, completion: @escaping @MainActor () -> Void) {
         // The overlay only covers the lifted icon so far; grow it to cover the whole path
         // (plus the arc's rise), keeping the icon where it is on screen.
-        let old = window.frame
+        let overlay = self.window
+        let old = overlay.frame
         let area = old.union(dest.insetBy(dx: -60, dy: -60)).insetBy(dx: 0, dy: -110)
         let shift = CGPoint(x: old.minX - area.minX, y: old.minY - area.minY)
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        window.setFrame(area, display: false)
-        mover.removeAnimation(forKey: "lift")
-        icon.removeAnimation(forKey: "lift")
-        mover.position = CGPoint(x: mover.position.x + shift.x, y: mover.position.y + shift.y)
-        CATransaction.commit()
+        Self.withoutAnimations {
+            overlay.setFrame(area, display: false)
+            mover.removeAnimation(forKey: "lift")
+            icon.removeAnimation(forKey: "lift")
+            mover.position = CGPoint(x: mover.position.x + shift.x, y: mover.position.y + shift.y)
+        }
 
         let p0 = mover.position
         let p1 = local(NSPoint(x: dest.midX, y: dest.midY))
         let endScale = dest.width / Self.base
         let lift = min(110, max(36, hypot(p1.x - p0.x, p1.y - p0.y) * 0.22))
-        let path = CGMutablePath()
-        path.move(to: p0)
-        path.addCurve(to: p1, control1: CGPoint(x: p0.x + (p1.x - p0.x) * 0.2, y: p0.y + lift),
-                      control2: CGPoint(x: p1.x - (p1.x - p0.x) * 0.15, y: p1.y + lift * 0.5))
+        let path = Self.arc(from: p0, to: p1, c1: CGPoint(x: p0.x + (p1.x - p0.x) * 0.2, y: p0.y + lift),
+                            c2: CGPoint(x: p1.x - (p1.x - p0.x) * 0.15, y: p1.y + lift * 0.5))
 
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        mover.position = p1
-        mover.transform = CATransform3DMakeScale(endScale, endScale, 1)
-        icon.shadowOpacity = 0
-        let move = CAKeyframeAnimation(keyPath: "position")
-        move.path = path
-        move.calculationMode = .paced
-        let size = CABasicAnimation(keyPath: "transform.scale")
-        size.fromValue = scale; size.toValue = endScale
-        let shadow = CABasicAnimation(keyPath: "shadowOpacity")
-        shadow.fromValue = 0.32; shadow.toValue = 0
-        for a in [move, size, shadow] as [CAAnimation] {
-            a.duration = duration
-            a.timingFunction = Self.carry
+        Self.withoutAnimations {
+            mover.position = p1
+            mover.transform = CATransform3DMakeScale(endScale, endScale, 1)
+            icon.shadowOpacity = 0
+            let move = CAKeyframeAnimation(keyPath: "position")
+            move.path = path
+            move.calculationMode = .paced
+            let size = CABasicAnimation(keyPath: "transform.scale")
+            size.fromValue = scale; size.toValue = endScale
+            let shadow = CABasicAnimation(keyPath: "shadowOpacity")
+            shadow.fromValue = 0.32; shadow.toValue = 0
+            for a in [move, size, shadow] as [CAAnimation] {
+                a.duration = duration
+                a.timingFunction = Self.carry
+            }
+            mover.add(move, forKey: "move")
+            mover.add(size, forKey: "size")
+            icon.add(shadow, forKey: "shadow")
         }
-        mover.add(move, forKey: "move")
-        mover.add(size, forKey: "size")
-        icon.add(shadow, forKey: "shadow")
-        CATransaction.commit()
 
-        let window = self.window
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
             completion()
             // Two frames later, once the real icon has drawn underneath.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { window.orderOut(nil) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { overlay.orderOut(nil) }
         }
     }
 
-    func dismiss() {
-        let window = self.window
-        NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; window.animator().alphaValue = 0 },
-                                             completionHandler: { window.orderOut(nil) })
-    }
+    func dismiss() { AccessGuide.fadeOut(window) }
 
     /// A faint copy with a hand cursor: grab, glide, sink into the list, fade.
     static func demonstrate(from: NSRect, to: NSRect, completion: @escaping @MainActor () -> Void) {
@@ -449,11 +457,11 @@ final class IconFlight {
         scale = rect.width / Self.base
         window = Self.overlay(covering: area)
         build(ghostHand: true)
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        mover.position = local(NSPoint(x: rect.midX, y: rect.midY))
-        mover.transform = CATransform3DMakeScale(scale, scale, 1)
-        mover.opacity = 0
-        CATransaction.commit()
+        Self.withoutAnimations {
+            mover.position = local(NSPoint(x: rect.midX, y: rect.midY))
+            mover.transform = CATransform3DMakeScale(scale, scale, 1)
+            mover.opacity = 0
+        }
         window.orderFrontRegardless()
     }
 
@@ -462,10 +470,8 @@ final class IconFlight {
         let p0 = mover.position
         let p1 = local(NSPoint(x: to.midX, y: to.midY))
         let lift = min(40, max(16, hypot(p1.x - p0.x, p1.y - p0.y) * 0.08))
-        let path = CGMutablePath()
-        path.move(to: p0)
-        path.addCurve(to: p1, control1: CGPoint(x: p0.x + (p1.x - p0.x) * 0.3, y: p0.y + lift),
-                      control2: CGPoint(x: p0.x + (p1.x - p0.x) * 0.7, y: p1.y + lift))
+        let path = Self.arc(from: p0, to: p1, c1: CGPoint(x: p0.x + (p1.x - p0.x) * 0.3, y: p0.y + lift),
+                            c2: CGPoint(x: p0.x + (p1.x - p0.x) * 0.7, y: p1.y + lift))
 
         // 0–0.25 fade in and press · 0.25–1.35 glide · 1.35–1.75 hold and sink · then gone
         let move = CAKeyframeAnimation(keyPath: "position")
@@ -494,9 +500,7 @@ final class IconFlight {
         group.duration = total
         group.fillMode = .forwards
         group.isRemovedOnCompletion = false
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        mover.add(group, forKey: "demo")
-        CATransaction.commit()
+        Self.withoutAnimations { mover.add(group, forKey: "demo") }
 
         let window = self.window
         DispatchQueue.main.asyncAfter(deadline: .now() + total) {
@@ -507,17 +511,26 @@ final class IconFlight {
 
     // MARK: Parts
 
+    private static func withoutAnimations(_ body: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        body()
+        CATransaction.commit()
+    }
+
+    private static func arc(from p0: CGPoint, to p1: CGPoint, c1: CGPoint, c2: CGPoint) -> CGPath {
+        let path = CGMutablePath()
+        path.move(to: p0)
+        path.addCurve(to: p1, control1: c1, control2: c2)
+        return path
+    }
+
     /// A click-through window just big enough for the motion: a full-screen transparent
     /// window would make the window server composite the whole screen every frame.
     private static func overlay(covering area: NSRect) -> NSPanel {
-        let w = NSPanel(contentRect: area, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        w.isOpaque = false
-        w.backgroundColor = .clear
-        w.hasShadow = false
-        w.ignoresMouseEvents = true
-        w.hidesOnDeactivate = false
-        w.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
-        w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        let w = AccessGuide.makePanel(NSPanel.self, frame: area,
+                                      level: NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1),
+                                      ignoresMouse: true)
         let root = NSView(frame: NSRect(origin: .zero, size: area.size))
         root.wantsLayer = true
         root.autoresizingMask = [.width, .height]
@@ -529,31 +542,31 @@ final class IconFlight {
     private func build(ghostHand: Bool) {
         let px = window.backingScaleFactor
         let side = Self.base
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        mover.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-        icon.frame = mover.bounds
-        icon.contents = NSApp.applicationIconImage.layerContents(forContentsScale: px * 2)
-        icon.contentsScale = px * 2
-        icon.contentsGravity = .resizeAspect
-        icon.shadowColor = NSColor.black.cgColor
-        icon.shadowOffset = CGSize(width: 0, height: -8)
-        icon.shadowOpacity = 0
-        // macOS icons fill about 80% of their canvas as a rounded square.
-        let inset = side * 0.1
-        icon.shadowPath = CGPath(roundedRect: icon.bounds.insetBy(dx: inset, dy: inset),
-                                 cornerWidth: side * 0.18, cornerHeight: side * 0.18, transform: nil)
-        mover.addSublayer(icon)
-        if ghostHand {
-            let hand = NSCursor.closedHand.image
-            let h = CALayer()
-            h.bounds = CGRect(origin: .zero, size: hand.size)
-            h.contents = hand.layerContents(forContentsScale: px)
-            h.contentsScale = px
-            h.position = CGPoint(x: side * 0.58, y: side * 0.42)
-            mover.addSublayer(h)
+        Self.withoutAnimations {
+            mover.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            icon.frame = mover.bounds
+            icon.contents = NSApp.applicationIconImage.layerContents(forContentsScale: px * 2)
+            icon.contentsScale = px * 2
+            icon.contentsGravity = .resizeAspect
+            icon.shadowColor = NSColor.black.cgColor
+            icon.shadowOffset = CGSize(width: 0, height: -8)
+            icon.shadowOpacity = 0
+            // macOS icons fill about 80% of their canvas as a rounded square.
+            let inset = side * 0.1
+            icon.shadowPath = CGPath(roundedRect: icon.bounds.insetBy(dx: inset, dy: inset),
+                                     cornerWidth: side * 0.18, cornerHeight: side * 0.18, transform: nil)
+            mover.addSublayer(icon)
+            if ghostHand {
+                let hand = NSCursor.closedHand.image
+                let h = CALayer()
+                h.bounds = CGRect(origin: .zero, size: hand.size)
+                h.contents = hand.layerContents(forContentsScale: px)
+                h.contentsScale = px
+                h.position = CGPoint(x: side * 0.58, y: side * 0.42)
+                mover.addSublayer(h)
+            }
+            window.contentView?.layer?.addSublayer(mover)
         }
-        window.contentView?.layer?.addSublayer(mover)
-        CATransaction.commit()
     }
 
     private func local(_ p: NSPoint) -> CGPoint {
@@ -645,7 +658,7 @@ struct AccessGuideSidecar: View {
 /// toward the list.
 private struct DraggableAppIcon: View {
     private let guide = AccessGuide.shared
-    @State private var hovering = false
+    @ViewState private var hovering = false
 
 
     var body: some View {

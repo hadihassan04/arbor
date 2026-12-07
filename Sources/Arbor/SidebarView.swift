@@ -138,8 +138,7 @@ struct SidebarView: View {
                         Button("Replace with Current Canvas") {
                             var snap = model.snapshot(name: ws.name, id: ws.id)
                             snap.date = Date()
-                            library.delete(ws.id)
-                            library.add(snap)
+                            library.replace(ws.id, with: snap)
                         }
                         Divider()
                         Button("Delete", role: .destructive) { library.delete(ws.id) }

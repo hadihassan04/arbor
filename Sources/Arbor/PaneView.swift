@@ -12,8 +12,6 @@ struct PaneView: View {
     /// Folder row currently under a drag, or the pane itself while a drag hovers its background.
     @ViewState var dropRow: URL?
     @ViewState private var paneDropTargeted = false
-    /// The pointer is over the pane: its overlay scroll bars fade in (see OverlayScrollers).
-    @ViewState var hovered = false
     @AppStorage(AppSettings.Key.showFolderSizeInHeader.rawValue) private var showFolderSize = false
 
     var isActive: Bool { model.activePane == pane.id }
@@ -30,11 +28,9 @@ struct PaneView: View {
             content
         }
         .paneCard(accent: model.color(of: pane.id), isActive: isActive, dropTargeted: paneDropTargeted)
-        .onHover { hovered = $0 }
         .simultaneousGesture(TapGesture().onEnded { model.activePane = pane.id })
         .contextMenu { PaneMenu(model: model, pane: pane) }
         .onDrop(of: [.fileURL], delegate: FileDropDelegate(destination: pane.url) { paneDropTargeted = $0 })
-        .background(PaneWindowBridge(model: model))
         .onChange(of: pane.selection) {
             if isActive { QuickLook.reloadIfVisible() }
             model.selectionChanged(in: pane)
@@ -144,12 +140,31 @@ struct PaneView: View {
         let rowHeight = pane.rowHeight
         let largeIcons = pane.largeListIcons
         let folderSizes = pane.folderSizes
+        let selection = pane.selection
+        let active = isActive
+        let renaming = pane.renaming
+        let drop = dropRow
+        let cut = FileClipboard.cutItems
         return ScrollViewReader { proxy in
             followingCursor(proxy) {
                 LazyVStack(spacing: 0) {
                     ForEach(pane.visibleItems) { item in
-                        row(item, branch: branches(item), height: rowHeight, largeIcons: largeIcons, size: item.size ?? folderSizes[item.url])
-                            .id(item.url)
+                        PaneRow(
+                            item: item,
+                            branch: branches(item),
+                            height: rowHeight,
+                            largeIcons: largeIcons,
+                            size: item.size ?? folderSizes[item.url],
+                            isSelected: selection.contains(item.url),
+                            isActive: active,
+                            isDropTarget: drop == item.url,
+                            isCut: cut.contains(item.url),
+                            isRenaming: renaming == item.url,
+                            renameView: { AnyView(renameField(item).textFieldStyle(.plain)) },
+                            interactions: { itemInteractions(item) }
+                        )
+                        .equatable()
+                        .id(item.url)
                     }
                 }
                 .padding(.bottom, 4)
@@ -161,7 +176,7 @@ struct PaneView: View {
     /// keeps the keyboard cursor visible (minimal scroll).
     func followingCursor(_ proxy: ScrollViewProxy, @ViewBuilder content: () -> some View) -> some View {
         ScrollView(.vertical) {
-            content().background(OverlayScrollers(flash: hovered))
+            content().background(OverlayScrollers())
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
             pane.scrollY = y
@@ -170,55 +185,6 @@ struct PaneView: View {
             if let url { proxy.scrollTo(url) }
         }
         .onAppear { if let url = pane.cursor { proxy.scrollTo(url) } }
-    }
-
-    private func row(_ item: FileItem, branch: Color?, height: CGFloat, largeIcons: Bool, size: Int64?) -> some View {
-        let selected = pane.selection.contains(item.url)
-        return HStack(spacing: 0) {
-            HStack(spacing: 6) {
-                if largeIcons {
-                    FileThumbnail(item: item, size: Metrics.largeRowHeight - 6)
-                } else {
-                    FileIcon(url: item.url, modified: item.dateModified, size: 16)
-                }
-                if pane.renaming == item.url {
-                    renameField(item).textFieldStyle(.plain)
-                } else {
-                    Text(item.name).lineLimit(1).truncationMode(.middle)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(size.map(Formatters.size) ?? "--")
-                .frame(width: 70, alignment: .trailing)
-                .foregroundStyle(selected ? .primary : .secondary)
-            Text(item.dateModified.map(Formatters.date) ?? "")
-                .frame(width: 130, alignment: .leading).padding(.leading, 10)
-                .foregroundStyle(selected ? .primary : .secondary)
-            if item.isFolder {
-                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).frame(width: 10)
-            } else {
-                Spacer().frame(width: 10)
-            }
-        }
-        .font(.system(size: 12))
-        .monospacedDigit()
-        .padding(.horizontal, 10)
-        .frame(height: height)
-        .opacity(FileClipboard.cutItems.contains(item.url) ? 0.45 : 1)
-        .background {
-            if dropRow == item.url {
-                RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2)
-                    .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
-                    .padding(.horizontal, 4)
-            } else if selected {
-                RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(isActive ? 0.85 : 0.35))
-                    .padding(.horizontal, 4)
-            } else if let branch {
-                RoundedRectangle(cornerRadius: 5).fill(branch.opacity(0.28)).padding(.horizontal, 4)
-            }
-        }
-        .foregroundStyle(selected && isActive ? Color.white : Color.primary)
-        .modifier(itemInteractions(item))
     }
 
     /// Click, double-click, drag, context menu and folder drop target: shared by rows and icons.
@@ -304,9 +270,100 @@ struct PaneView: View {
     }
 }
 
-/// A file's Finder icon. Only asks NSWorkspace again when the file (or its modification
-/// date) changes, not each time the row around it re-renders (selection, focus, drop
-/// highlight): `icon(forFile:)` touches the disk and Launch Services.
+/// One list row in a folder pane. `Equatable` so selection, focus, drop or folder-size
+/// changes only re-evaluate the affected row(s) instead of every visible row in the pane.
+private struct PaneRow: View, Equatable {
+    let item: FileItem
+    let branch: Color?
+    let height: CGFloat
+    let largeIcons: Bool
+    let size: Int64?
+    let isSelected: Bool
+    let isActive: Bool
+    let isDropTarget: Bool
+    let isCut: Bool
+    let isRenaming: Bool
+    let renameView: () -> AnyView
+    let interactions: () -> ItemInteractions
+
+    nonisolated static func == (a: PaneRow, b: PaneRow) -> Bool {
+        if a.isRenaming || b.isRenaming { return false }
+        return a.item == b.item && a.branch == b.branch && a.height == b.height
+            && a.largeIcons == b.largeIcons && a.size == b.size
+            && a.isSelected == b.isSelected && a.isActive == b.isActive
+            && a.isDropTarget == b.isDropTarget && a.isCut == b.isCut
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 6) {
+                if largeIcons {
+                    FileThumbnail(item: item, size: Metrics.largeRowHeight - 6)
+                } else {
+                    FileIcon(url: item.url, modified: item.dateModified, size: 16)
+                }
+                if isRenaming {
+                    renameView()
+                } else {
+                    Text(item.name).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(size.map(Formatters.size) ?? "--")
+                .frame(width: 70, alignment: .trailing)
+                .foregroundStyle(isSelected ? .primary : .secondary)
+            Text(item.dateModified.map(Formatters.date) ?? "")
+                .frame(width: 130, alignment: .leading).padding(.leading, 10)
+                .foregroundStyle(isSelected ? .primary : .secondary)
+            if item.isFolder {
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary).frame(width: 10)
+            } else {
+                Spacer().frame(width: 10)
+            }
+        }
+        .font(.system(size: 12))
+        .monospacedDigit()
+        .padding(.horizontal, 10)
+        .frame(height: height)
+        .opacity(isCut ? 0.45 : 1)
+        .background {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: 2)
+                    .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
+                    .padding(.horizontal, 4)
+            } else if isSelected {
+                RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(isActive ? 0.85 : 0.35))
+                    .padding(.horizontal, 4)
+            } else if let branch {
+                RoundedRectangle(cornerRadius: 5).fill(branch.opacity(0.28)).padding(.horizontal, 4)
+            }
+        }
+        .foregroundStyle(isSelected && isActive ? Color.white : Color.primary)
+        .modifier(interactions())
+    }
+}
+
+/// Process-wide cache of Finder icons keyed by (path, modification date).
+/// Prevents `LazyVStack`/`LazyVGrid` recycling from repeatedly hitting disk & Launch Services.
+@MainActor
+enum FileIconCache {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 2000
+        return c
+    }()
+
+    static func icon(for url: URL, modified: Date? = nil) -> NSImage {
+        let key = (modified.map { "\(url.path)|\($0.timeIntervalSinceReferenceDate)" } ?? url.path) as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let image = NSWorkspace.shared.icon(forFile: url.path)
+        cache.setObject(image, forKey: key)
+        return image
+    }
+}
+
+/// A file's Finder icon. Backed by `FileIconCache` and `Equatable` so re-renders and
+/// scroll recycling don't hit disk or Launch Services repeatedly.
 struct FileIcon: View {
     let url: URL
     var modified: Date? = nil
@@ -322,22 +379,56 @@ struct FileIcon: View {
         let size: CGFloat
 
         var body: some View {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+            Image(nsImage: FileIconCache.icon(for: url, modified: modified))
                 .resizable().frame(width: size, height: size)
         }
     }
 }
 
+/// Cached formatters for file rows, status bar and previews (avoids allocating a new
+/// formatter on every row render).
+@MainActor
 enum Formatters {
+    private static let byteFormatter: ByteCountFormatter = {
+        let f = ByteCountFormatter()
+        f.countStyle = .file
+        return f
+    }()
+
+    private static let todayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return f
+    }()
+
+    private static let fullFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .short
+        f.timeStyle = .short
+        return f
+    }()
+
+    private static var todayStart: TimeInterval = 0
+    private static var tomorrowStart: TimeInterval = 0
+
     static func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        byteFormatter.string(fromByteCount: bytes)
     }
 
     static func date(_ d: Date) -> String {
-        if Calendar.current.isDateInToday(d) {
-            return "Today " + d.formatted(date: .omitted, time: .shortened)
+        let now = Date.timeIntervalSinceReferenceDate
+        if now >= tomorrowStart || now < todayStart {
+            let start = Calendar.current.startOfDay(for: Date(timeIntervalSinceReferenceDate: now))
+            todayStart = start.timeIntervalSinceReferenceDate
+            tomorrowStart = Calendar.current.date(byAdding: .day, value: 1, to: start)?.timeIntervalSinceReferenceDate
+                ?? (todayStart + 86_400)
         }
-        return d.formatted(date: .numeric, time: .shortened)
+        let t = d.timeIntervalSinceReferenceDate
+        if t >= todayStart && t < tomorrowStart {
+            return "Today " + todayFormatter.string(from: d)
+        }
+        return fullFormatter.string(from: d)
     }
 }
 

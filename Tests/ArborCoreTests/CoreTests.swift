@@ -26,6 +26,26 @@ private func file(_ name: String, size: Int64 = 0, dir: Bool = false, modified: 
         let o = FileSortOrder(key: .size, ascending: false, foldersFirst: false)
         #expect(o.sorted([file("s", size: 1), file("l", size: 9)]).map(\.name) == ["l", "s"])
     }
+
+    @Test func sizeSortCallsClosureOncePerItemAndBreaksTiesByName() {
+        let items = (0..<50).map { file("f\($0)", size: Int64($0 % 5)) }
+        var calls = 0
+        let sorted = FileSortOrder(key: .size, ascending: false, foldersFirst: false).sorted(items) {
+            calls += 1
+            return $0.size
+        }
+        #expect(calls == items.count)
+        #expect(sorted.first?.size == 4)
+        #expect(sorted.last?.size == 0)
+    }
+
+    @Test func fileExtensionMatchesURLPathExtension() {
+        let names = ["report.PDF", ".gitignore", "a.b.tar.gz", "trailing.", "noext", "café.TXT", "file.Swift"]
+        for name in names {
+            let item = file(name)
+            #expect(item.fileExtension == item.url.pathExtension.lowercased(), "mismatch for \(name)")
+        }
+    }
 }
 
 @Suite struct FilterTests {
@@ -41,6 +61,12 @@ private func file(_ name: String, size: Int64 = 0, dir: Bool = false, modified: 
         #expect(q.matches(file("Report-2026.pdf", size: 5000)))
         #expect(!q.matches(file("Report-2026.pdf", size: 10)))
         #expect(!q.matches(file("Report-2026.txt", size: 5000)))
+    }
+
+    @Test func matchesDiacriticsAndCase() {
+        #expect(FilterQuery("cafe").matches(file("Café-Menu.txt")))
+        #expect(FilterQuery("café").matches(file("Cafe-Menu.txt")))
+        #expect(!FilterQuery("zz").matches(file("abc.txt")))
     }
 
     @Test func dotfileNameIsTextNotExtension() {

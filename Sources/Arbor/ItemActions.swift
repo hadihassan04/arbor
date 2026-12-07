@@ -40,12 +40,9 @@ extension FileOps {
     /// Finder alias files ("name alias") next to each item.
     static func makeAlias(_ urls: [URL]) {
         for url in urls {
-            let folder = url.deletingLastPathComponent()
-            var name = "\(url.lastPathComponent) alias", n = 2
-            while FileTransferEngine.exists(folder.appendingPathComponent(name)) {
-                name = "\(url.lastPathComponent) alias \(n)"; n += 1
+            let dest = FileNaming.uniqueURL(in: url.deletingLastPathComponent(), base: url.lastPathComponent, ext: "") { base, n in
+                n == 1 ? "\(base) alias" : "\(base) alias \(n)"
             }
-            let dest = folder.appendingPathComponent(name)
             perform {
                 let data = try url.bookmarkData(options: .suitableForBookmarkFile,
                                                 includingResourceValuesForKeys: nil, relativeTo: nil)
@@ -58,14 +55,11 @@ extension FileOps {
     /// containing them at its top level (Finder's behaviour).
     static func compress(_ urls: [URL]) {
         guard let first = urls.first else { return }
-        let folder = first.deletingLastPathComponent()
         let single = urls.count == 1
         let base = single ? first.lastPathComponent : "Archive"
-        var dest = folder.appendingPathComponent("\(base).zip"), n = 2
-        while FileTransferEngine.exists(dest) {
-            dest = folder.appendingPathComponent("\(base) \(n).zip"); n += 1
+        let target = FileNaming.uniqueURL(in: first.deletingLastPathComponent(), base: base, ext: "zip") { base, n in
+            n == 1 ? base : "\(base) \(n)"
         }
-        let target = dest
         let title = "Compressing " + (single ? "“\(base)”" : "\(urls.count) items")
         TransferManager.shared.runTask(title: title) { flag in
             if single {
@@ -141,7 +135,7 @@ struct OpenWithMenu: View {
                     Label {
                         Text(FileManager.default.displayName(atPath: app.path) + (i == 0 ? " (default)" : ""))
                     } icon: {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
+                        Image(nsImage: FileIconCache.icon(for: app))
                     }
                 }
                 if i == 0, apps.count > 1 { Divider() }

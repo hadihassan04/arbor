@@ -25,10 +25,21 @@ enum FullDiskAccess {
     }
 
     /// Folders whose listing triggers a macOS consent prompt without Full Disk Access.
-    static var protectedFolders: [String] {
+    static let protectedFolders: [String] = {
         let home = FileManager.default.homeDirectoryForCurrentUser.lastPathComponent
         return ["\(home)/Desktop", "\(home)/Documents", "\(home)/Downloads", "\(home)/Library",
                 "\(home)/Pictures", "\(home)/Movies", "\(home)/Music"]
+    }()
+
+    /// Absolute paths of the protected user folders.
+    static let protectedPaths: [String] = {
+        let users = FileManager.default.homeDirectoryForCurrentUser.deletingLastPathComponent().path
+        return protectedFolders.map { "\(users)/\($0)" }
+    }()
+
+    static func isProtected(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        return protectedPaths.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 
     /// Quits and reopens the app (macOS applies Full Disk Access to new processes).
@@ -51,7 +62,7 @@ enum FullDiskAccess {
 struct FullDiskAccessBanner: View {
     @AppStorage(FullDiskAccess.bannerDismissedKey) private var dismissed = false
     @ViewState private var granted = FullDiskAccess.isGranted
-    @State private var buttonProbe = ScreenRectProbe()
+    @ViewState private var buttonProbe = ScreenRectProbe()
 
     var body: some View {
         Group {
@@ -81,7 +92,7 @@ struct FullDiskAccessBanner: View {
     }
 }
 
-private extension View {
+extension View {
     /// Runs `action` each time Arbor becomes the active app (access may have changed meanwhile).
     func onAppActivate(_ action: @escaping () -> Void) -> some View {
         onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in action() }
@@ -145,7 +156,7 @@ final class AccessGate {
 struct AccessWelcomeSheet: View {
     let gate = AccessGate.shared
     private let guide = AccessGuide.shared
-    @State private var iconProbe = ScreenRectProbe()
+    @ViewState private var iconProbe = ScreenRectProbe()
 
     var body: some View {
         VStack(spacing: 14) {

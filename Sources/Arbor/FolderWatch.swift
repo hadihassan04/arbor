@@ -8,7 +8,7 @@ import Foundation
 /// The descriptor is closed when the watcher is deallocated or `stop()` is called.
 final class FolderWatcher: @unchecked Sendable {
     // All mutable state below is only touched on `queue` (or in init/deinit).
-    private let queue = DispatchQueue(label: "arbor.folder-watch", qos: .utility)
+    private static let sharedQueue = DispatchQueue(label: "arbor.folder-watch", qos: .utility)
     private let path: String
     private let debounce: DispatchTimeInterval
     private let onChange: @Sendable () -> Void
@@ -20,7 +20,7 @@ final class FolderWatcher: @unchecked Sendable {
         self.path = url.path
         self.debounce = debounce
         self.onChange = onChange
-        queue.async { [weak self] in self?.start() }
+        Self.sharedQueue.async { [weak self] in self?.start() }
     }
 
     deinit {
@@ -29,7 +29,7 @@ final class FolderWatcher: @unchecked Sendable {
     }
 
     func stop() {
-        queue.async { [weak self] in
+        Self.sharedQueue.async { [weak self] in
             guard let self else { return }
             stopped = true
             pending?.cancel()
@@ -45,7 +45,7 @@ final class FolderWatcher: @unchecked Sendable {
         let src = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd,
             eventMask: [.write, .rename, .delete, .link, .extend, .attrib],
-            queue: queue
+            queue: Self.sharedQueue
         )
         src.setEventHandler { [weak self, weak src] in
             guard let self, let src else { return }
@@ -68,6 +68,6 @@ final class FolderWatcher: @unchecked Sendable {
         let callback = onChange
         let work = DispatchWorkItem { callback() }
         pending = work
-        queue.asyncAfter(deadline: .now() + debounce, execute: work)
+        Self.sharedQueue.asyncAfter(deadline: .now() + debounce, execute: work)
     }
 }

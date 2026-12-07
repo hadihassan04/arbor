@@ -23,10 +23,25 @@ enum PreviewContentKind: Equatable {
     /// Out-of-process or video layers: show a snapshot while the canvas zoom animates.
     var freezesWhileZooming: Bool { self == .media || self == .quickLook }
 
+    /// Fast zero-I/O detection from filename extension alone; returns nil when sniffing
+    /// or filesystem content type lookup is needed off the main thread.
+    static func quickDetect(_ url: URL) -> PreviewContentKind? {
+        let ext = url.pathExtension
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return nil }
+        return classify(type, allowSniff: false)
+    }
+
     static func detect(_ url: URL) -> PreviewContentKind {
         let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
             ?? UTType(filenameExtension: url.pathExtension)
         guard let type else { return sniffText(url) ? .text : .quickLook }
+        if let known = classify(type, allowSniff: true) { return known }
+        if type.conforms(to: .propertyList), sniffText(url) { return .text }
+        if type.conforms(to: .data), !type.conforms(to: .archive), sniffText(url) { return .text }
+        return .quickLook
+    }
+
+    private static func classify(_ type: UTType, allowSniff: Bool) -> PreviewContentKind? {
         if type.conforms(to: .gif) { return .quickLook }          // QL animates GIFs
         if type.conforms(to: .image) { return .image }
         if type.conforms(to: .pdf) { return .pdf }
@@ -34,11 +49,10 @@ enum PreviewContentKind: Equatable {
         if type.conforms(to: .rtf) || type.conforms(to: .rtfd) || type.conforms(to: .flatRTFD) { return .richText }
         if type.conforms(to: .html) { return .quickLook }
         if type.conforms(to: .text) || type.conforms(to: .sourceCode) || type.conforms(to: .json)
-            || type.conforms(to: .xml) || type.conforms(to: .propertyList) && sniffText(url) {
+            || type.conforms(to: .xml) {
             return .text
         }
-        if type.conforms(to: .data), !type.conforms(to: .archive), sniffText(url) { return .text }
-        return .quickLook
+        return allowSniff ? nil : nil
     }
 
     /// True for small-ish files whose first 4 KB look like UTF-8 text (e.g. `Makefile`, `.env`).
@@ -61,6 +75,7 @@ final class PreviewState {
 
     let id: PaneID
     private(set) var url: URL
+    private(set) var title: String
     private(set) var kind: PreviewContentKind
     private(set) var isLoading = false
     private(set) var error: String?
@@ -85,21 +100,20 @@ final class PreviewState {
     init(id: PaneID, url: URL) {
         self.id = id
         self.url = url
-        kind = PreviewContentKind.detect(url)
-        if kind == .image { pixelSize = Self.imagePixelSize(url) }
+        self.title = FileManager.default.displayName(atPath: url.path)
+        self.kind = PreviewContentKind.quickDetect(url) ?? .quickLook
         load(delay: false)
     }
-
-    var title: String { FileManager.default.displayName(atPath: url.path) }
 
     /// Shows another file in this pane (selection moved). Loads after a short debounce.
     func retarget(_ newURL: URL) {
         guard newURL.standardizedFileURL != url.standardizedFileURL else { return }
         url = newURL
-        let newKind = PreviewContentKind.detect(newURL)
+        title = FileManager.default.displayName(atPath: newURL.path)
+        let newKind = PreviewContentKind.quickDetect(newURL) ?? .quickLook
         if newKind != kind { dropLiveView() }
         kind = newKind
-        pixelSize = newKind == .image ? Self.imagePixelSize(newURL) : nil
+        pixelSize = nil
         if newKind != .image { image = nil }
         snapshot = nil
         error = nil
@@ -133,34 +147,49 @@ final class PreviewState {
     private func load(delay: Bool) {
         loadTask?.cancel()
         generation += 1
-        let gen = generation, target = url, kind = kind
+        let gen = generation, target = url, guessedKind = PreviewContentKind.quickDetect(target)
         isLoading = true
         loadTask = Task { [weak self] in
             if delay {
                 try? await Task.sleep(for: .milliseconds(120))
                 if Task.isCancelled { return }
             }
-            await self?.loadContent(target, kind: kind, generation: gen)
+            await self?.loadContent(target, guessedKind: guessedKind, generation: gen)
         }
     }
 
     private func isCurrent(_ gen: Int) -> Bool { gen == generation && !Task.isCancelled }
 
-    private func loadContent(_ target: URL, kind: PreviewContentKind, generation gen: Int) async {
-        info = Self.fileSize(target).map(Formatters.size) ?? ""
-        switch kind {
+    private func loadContent(_ target: URL, guessedKind: PreviewContentKind?, generation gen: Int) async {
+        // Resolve exact content kind and byte size off the main thread.
+        let meta = await Task.detached(priority: .userInitiated) { () -> (PreviewContentKind, Int64?) in
+            (guessedKind ?? PreviewContentKind.detect(target), Self.fileSize(target))
+        }.value
+        guard isCurrent(gen) else { return }
+        let resolvedKind = meta.0
+        if resolvedKind != kind {
+            dropLiveView()
+            kind = resolvedKind
+        }
+        let byteSize = meta.1
+        info = byteSize.map(Formatters.size) ?? ""
+        switch resolvedKind {
         case .image:
-            let loaded = await Self.decodeImage(target)
+            let decoded = await Self.decodeImageWithSize(target)
             guard isCurrent(gen) else { return }
-            if let loaded {
+            if let loaded = decoded.image {
                 image = loaded
-                if pixelSize == nil { pixelSize = loaded.size }
+                pixelSize = decoded.pixelSize ?? loaded.size
                 if let s = pixelSize { info = "\(Int(s.width))×\(Int(s.height))  " + info }
             } else {
                 fallBackToQuickLook()
             }
         case .pdf:
-            guard let doc = PDFDocument(url: target) else { fallBackToQuickLook(); break }
+            let boxed = await Task.detached(priority: .userInitiated) {
+                PDFDocument(url: target).map(UncheckedBox.init)
+            }.value
+            guard isCurrent(gen) else { return }
+            guard let doc = boxed?.value else { fallBackToQuickLook(); break }
             pdfDocument = doc
             info = "\(doc.pageCount) page\(doc.pageCount == 1 ? "" : "s")  " + info
             configureLiveView()
@@ -184,7 +213,7 @@ final class PreviewState {
             var string = String(data: data, encoding: .utf8)
                 ?? String(data: data.dropLast(3), encoding: .utf8)
                 ?? String(decoding: data, as: UTF8.self)
-            if (Self.fileSize(target) ?? 0) > Int64(limit) {
+            if (byteSize ?? 0) > Int64(limit) {
                 string += "\n\n… (showing the first \(Formatters.size(Int64(limit))))"
             }
             text = NSAttributedString(string: string, attributes: [
@@ -193,7 +222,14 @@ final class PreviewState {
             ])
             configureLiveView()
         case .richText:
-            text = try? NSAttributedString(url: target, options: [:], documentAttributes: nil)
+            let isFlatFile = target.pathExtension.lowercased() == "rtf"
+            if isFlatFile {
+                let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: target) }.value
+                guard isCurrent(gen) else { return }
+                text = data.flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
+            } else {
+                text = try? NSAttributedString(url: target, options: [:], documentAttributes: nil)
+            }
             if text == nil { fallBackToQuickLook(); break }
             configureLiveView()
         case .quickLook:
@@ -349,36 +385,39 @@ final class PreviewState {
 
     // MARK: Helpers
 
-    private static func fileSize(_ url: URL) -> Int64? {
+    nonisolated private static func fileSize(_ url: URL) -> Int64? {
         (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
     }
 
     /// Reads only the image header: pixel size with EXIF orientation applied.
-    static func imagePixelSize(_ url: URL) -> CGSize? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+    nonisolated static func imagePixelSize(_ src: CGImageSource) -> CGSize? {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
               let w = props[kCGImagePropertyPixelWidth] as? Int,
               let h = props[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0 else { return nil }
         let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
         return orientation >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
     }
 
-    /// Decodes a display-sized bitmap off the main thread (SVG via NSImage).
-    private static func decodeImage(_ url: URL) async -> NSImage? {
-        if (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.conforms(to: .svg) == true {
-            return NSImage(contentsOf: url)
-        }
-        let cg = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    /// Decodes a display-sized bitmap and reads its header dimensions off the main thread.
+    private static func decodeImageWithSize(_ url: URL) async -> (image: NSImage?, pixelSize: CGSize?) {
+        let result = await Task.detached(priority: .userInitiated) { () -> (cg: CGImage?, svgData: Data?, px: CGSize?) in
+            if (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.conforms(to: .svg) == true {
+                return (nil, try? Data(contentsOf: url), nil)
+            }
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return (nil, nil, nil) }
+            let px = imagePixelSize(src)
             let opts: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 2048,
                 kCGImageSourceShouldCacheImmediately: true,
             ]
-            return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+            return (CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary), nil, px)
         }.value
-        guard let cg else { return nil }
-        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        if let svgData = result.svgData, let img = NSImage(data: svgData) {
+            return (img, img.size)
+        }
+        guard let cg = result.cg else { return (nil, result.px) }
+        return (NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)), result.px)
     }
 }

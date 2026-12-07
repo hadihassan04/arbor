@@ -6,8 +6,9 @@ import Foundation
 enum FileOps {
     static func rename(_ url: URL, to newName: String, then done: @escaping @MainActor () -> Void) {
         let dest = url.deletingLastPathComponent().appendingPathComponent(newName)
-        perform { try FileManager.default.moveItem(at: url, to: dest) }
-        done()
+        if perform({ try FileManager.default.moveItem(at: url, to: dest) }) {
+            done()
+        }
     }
 
     static func trash(_ urls: [URL], then done: @escaping @MainActor () -> Void) {
@@ -23,13 +24,10 @@ enum FileOps {
     /// Creates "untitled folder", "untitled folder 2", … and returns its URL.
     @discardableResult
     static func newFolder(in folder: URL) -> URL? {
-        let fm = FileManager.default
-        var name = "untitled folder", n = 2
-        while fm.fileExists(atPath: folder.appendingPathComponent(name).path) {
-            name = "untitled folder \(n)"; n += 1
+        let url = FileNaming.uniqueURL(in: folder, base: "untitled folder", ext: "", first: 1) { base, n in
+            n == 1 ? base : "\(base) \(n)"
         }
-        let url = folder.appendingPathComponent(name)
-        return perform { try fm.createDirectory(at: url, withIntermediateDirectories: false) } ? url : nil
+        return perform { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false) } ? url : nil
     }
 
     static func reveal(_ urls: [URL]) {

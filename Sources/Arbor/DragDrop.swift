@@ -18,13 +18,18 @@ final class FileDragSource: NSObject, NSDraggingSource {
               event.type == .leftMouseDragged || event.type == .leftMouseDown,
               let view = event.window?.contentView else { return false }
         let p = view.convert(event.locationInWindow, from: nil)
-        let items: [NSDraggingItem] = urls.prefix(64).enumerated().map { i, url in
+        let lastFrame = NSRect(x: p.x - 16 + 16, y: p.y - 16 - 16, width: 32, height: 32)
+        let items: [NSDraggingItem] = urls.enumerated().map { i, url in
             let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-            let icon = NSWorkspace.shared.icon(forFile: url.path)
-            let offset = CGFloat(min(i, 4)) * 4
-            item.setDraggingFrame(NSRect(x: p.x - 16 + offset, y: p.y - 16 - offset, width: 32, height: 32), contents: icon)
+            if i < 64 {
+                let icon = FileIconCache.icon(for: url)
+                let offset = CGFloat(min(i, 4)) * 4
+                item.setDraggingFrame(NSRect(x: p.x - 16 + offset, y: p.y - 16 - offset, width: 32, height: 32), contents: icon)
+            } else {
+                item.setDraggingFrame(lastFrame, contents: nil)
+            }
             return item
-        } + urls.dropFirst(64).map { NSDraggingItem(pasteboardWriter: $0 as NSURL) }
+        }
         isDragging = true
         let session = view.beginDraggingSession(with: items, event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
@@ -42,12 +47,20 @@ final class FileDragSource: NSObject, NSDraggingSource {
 }
 
 /// Reads the file URLs of the drag in progress (works for drags from Finder too).
+/// Cached by pasteboard changeCount so `dropUpdated` doesn't repeat IPC on every mouse move.
 @MainActor
 enum DragPasteboard {
+    private static var lastChangeCount: Int?
+    private static var cachedURLs: [URL] = []
+
     static func fileURLs() -> [URL] {
         let pb = NSPasteboard(name: .drag)
-        let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
-        return urls ?? []
+        let count = pb.changeCount
+        if lastChangeCount == count { return cachedURLs }
+        let urls = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        lastChangeCount = count
+        cachedURLs = urls
+        return urls
     }
 }
 

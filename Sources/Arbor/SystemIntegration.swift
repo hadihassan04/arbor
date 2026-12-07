@@ -38,18 +38,12 @@ final class AppRouter {
             AccessGate.shared.whenOpen { model.restore(snap) }
             return model
         }
-        if !AccessGate.shared.isOpen, Self.isProtected(AppSettings.startFolder()) {
+        if !AccessGate.shared.isOpen, FullDiskAccess.isProtected(AppSettings.startFolder()) {
             let model = CanvasModel(start: FileManager.default.homeDirectoryForCurrentUser)
             AccessGate.shared.whenOpen { model.openRoot(AppSettings.startFolder(), replacing: true) }
             return model
         }
         return CanvasModel(start: AppSettings.startFolder())
-    }
-
-    static func isProtected(_ url: URL) -> Bool {
-        let path = url.standardizedFileURL.path
-        let home = FileManager.default.homeDirectoryForCurrentUser.deletingLastPathComponent().path
-        return FullDiskAccess.protectedFolders.contains { path == "\(home)/\($0)" || path.hasPrefix("\(home)/\($0)/") }
     }
 
     // MARK: Opening
@@ -122,26 +116,62 @@ final class ModelHolder: ObservableObject {
     }
 }
 
-/// Captures the hosting NSWindow and saves the session as the window closes.
+/// Captures the hosting NSWindow, installs its `PaneWindowController`, and saves the session on close.
 struct WindowReader: NSViewRepresentable {
     let holder: ModelHolder
 
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView()
-        let holder = holder
-        DispatchQueue.main.async {
-            holder.window = v.window
-            guard let w = v.window else { return }
-            // Let the desktop show through the glass canvas (see arborCanvasGround).
-            if #available(macOS 26, *) { w.isOpaque = false; w.backgroundColor = .clear }
-            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
-                MainActor.assumeIsolated { AppRouter.shared.saveSession(preferring: holder.model) }
-            }
-        }
+    func makeNSView(context: Context) -> ObserverView {
+        let v = ObserverView()
+        v.holder = holder
         return v
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: ObserverView, context: Context) {
+        nsView.holder = holder
+    }
+
+    final class ObserverView: NSView {
+        weak var holder: ModelHolder?
+        nonisolated(unsafe) private var closeObserver: NSObjectProtocol?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            if newWindow == nil { removeObserver() }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            removeObserver()
+            guard let w = window, let holder else { return }
+            holder.window = w
+            // Let the desktop show through the glass canvas (see arborCanvasGround).
+            if #available(macOS 26, *) { w.isOpaque = false; w.backgroundColor = .clear }
+            PaneWindowController.install(in: w, model: holder.model)
+            // Re-insert after SwiftUI finishes wiring the window's responder chain.
+            DispatchQueue.main.async { [weak w, weak holder] in
+                if let w, let model = holder?.model { PaneWindowController.install(in: w, model: model) }
+            }
+            closeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: w, queue: .main
+            ) { [weak self, weak holder] _ in
+                MainActor.assumeIsolated {
+                    if let model = holder?.model { AppRouter.shared.saveSession(preferring: model) }
+                    self?.removeObserver()
+                }
+            }
+        }
+
+        private func removeObserver() {
+            if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+            closeObserver = nil
+        }
+
+        deinit {
+            if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        }
+    }
 }
 
 /// Target of the "Open in Arbor" Services menu entry (see NSServices in Info.plist).

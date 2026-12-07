@@ -10,10 +10,11 @@ public final class FileWatcher: @unchecked Sendable {
         init(_ d: @escaping @Sendable ([(path: String, flags: UInt32)]) -> Void) { deliver = d }
     }
 
+    private static let sharedQueue = DispatchQueue(label: "arbor.filewatcher", qos: .utility)
+
     private let paths: [String]
     private let latency: TimeInterval
     private let box: Box
-    private let queue = DispatchQueue(label: "arbor.filewatcher")
     private let lock = NSLock()
     private let fileEvents: Bool
     private var stream: FSEventStreamRef?
@@ -90,7 +91,7 @@ public final class FileWatcher: @unchecked Sendable {
             Unmanaged.passUnretained(box).release()
             return false
         }
-        FSEventStreamSetDispatchQueue(s, queue)
+        FSEventStreamSetDispatchQueue(s, Self.sharedQueue)
         guard FSEventStreamStart(s) else {
             FSEventStreamInvalidate(s)
             FSEventStreamRelease(s)

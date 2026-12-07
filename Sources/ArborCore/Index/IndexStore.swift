@@ -121,7 +121,13 @@ public actor IndexStore {
     }
 
     private static func setUpSchema(_ h: OpaquePointer) throws -> Bool {
-        try exec(h, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;")
+        try exec(h, """
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=NORMAL;
+        PRAGMA temp_store=MEMORY;
+        PRAGMA cache_size=-16000;
+        PRAGMA mmap_size=268435456;
+        """)
         try exec(h, """
         CREATE TABLE IF NOT EXISTS entries(
             id INTEGER PRIMARY KEY,
@@ -138,6 +144,9 @@ public actor IndexStore {
             gen INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent);
+        CREATE INDEX IF NOT EXISTS entries_ext_order ON entries(ext, length(path), path);
+        CREATE INDEX IF NOT EXISTS entries_modified ON entries(modified);
+        CREATE INDEX IF NOT EXISTS entries_size ON entries(size) WHERE is_dir = 0;
         CREATE TABLE IF NOT EXISTS roots(path TEXT PRIMARY KEY, last_crawl REAL);
         """)
         var trigram = true
@@ -186,8 +195,9 @@ public actor IndexStore {
     private static func sql(of name: String, in h: OpaquePointer) throws -> String {
         var stmt: OpaquePointer?
         defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(h, "SELECT sql FROM sqlite_master WHERE name='\(name)'", -1, &stmt, nil) == SQLITE_OK,
-              sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) else { return "" }
+        guard sqlite3_prepare_v2(h, "SELECT sql FROM sqlite_master WHERE name = ?", -1, &stmt, nil) == SQLITE_OK else { return "" }
+        sqlite3_bind_text(stmt, 1, name, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) else { return "" }
         return String(cString: c)
     }
 
@@ -274,12 +284,17 @@ public actor IndexStore {
             defer { sqlite3_finalize(s) }
             for e in entries {
                 sqlite3_reset(s)
-                bind(s, [
-                    .text(e.path), .text(e.parent), .text(e.name), .text(e.name.lowercased()), .text(e.ext),
-                    .int(e.isDirectory ? 1 : 0), .int(e.isPackage ? 1 : 0),
-                    e.size.map { .int($0) } ?? .null, e.modified.map { .double($0) } ?? .null,
-                    .int(e.volume), .int(generation),
-                ])
+                sqlite3_bind_text(s, 1, e.path, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(s, 2, e.parent, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(s, 3, e.name, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(s, 4, e.name.lowercased(), -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(s, 5, e.ext, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_int64(s, 6, e.isDirectory ? 1 : 0)
+                sqlite3_bind_int64(s, 7, e.isPackage ? 1 : 0)
+                if let size = e.size { sqlite3_bind_int64(s, 8, size) } else { sqlite3_bind_null(s, 8) }
+                if let modified = e.modified { sqlite3_bind_double(s, 9, modified) } else { sqlite3_bind_null(s, 9) }
+                sqlite3_bind_int64(s, 10, e.volume)
+                sqlite3_bind_int64(s, 11, generation)
                 let rc = sqlite3_step(s)
                 guard rc == SQLITE_DONE else { throw error(rc) }
             }
@@ -296,12 +311,45 @@ public actor IndexStore {
 
     /// Deletes a path and everything below it.
     public func remove(path: String) throws {
-        let (lo, hi) = Self.descendantBounds(path)
-        try run("DELETE FROM entries WHERE path = ? OR (path > ? AND path < ?)", [.text(path), .text(lo), .text(hi)])
+        try remove(paths: [path])
+    }
+
+    /// Deletes each path and its descendants in a single transaction.
+    public func remove(paths: [String]) throws {
+        guard !paths.isEmpty else { return }
+        try transaction {
+            let s = try prepare("DELETE FROM entries WHERE path = ? OR (path > ? AND path < ?)")
+            defer { sqlite3_finalize(s) }
+            for path in paths {
+                let (lo, hi) = Self.descendantBounds(path)
+                sqlite3_reset(s)
+                sqlite3_bind_text(s, 1, path, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(s, 2, lo, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(s, 3, hi, -1, SQLITE_TRANSIENT)
+                let rc = sqlite3_step(s)
+                guard rc == SQLITE_DONE else { throw error(rc) }
+            }
+        }
     }
 
     public func contains(path: String) throws -> Bool {
-        try !query("SELECT 1 FROM entries WHERE path = ?", [.text(path)], row: { _ in 1 }).isEmpty
+        try !existingPaths(in: [path]).isEmpty
+    }
+
+    /// Subset of `paths` that already exist in the index, checked with one prepared statement.
+    public func existingPaths(in paths: [String]) throws -> Set<String> {
+        guard !paths.isEmpty else { return [] }
+        let s = try prepare("SELECT 1 FROM entries WHERE path = ? LIMIT 1")
+        defer { sqlite3_finalize(s) }
+        var found: Set<String> = []
+        for path in paths {
+            sqlite3_reset(s)
+            sqlite3_bind_text(s, 1, path, -1, SQLITE_TRANSIENT)
+            let rc = sqlite3_step(s)
+            if rc == SQLITE_ROW { found.insert(path) }
+            else if rc != SQLITE_DONE { throw error(rc) }
+        }
+        return found
     }
 
     public func recordCrawl(root: String, date: Date = Date()) throws {

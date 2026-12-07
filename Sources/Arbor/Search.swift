@@ -208,13 +208,21 @@ struct SearchResultsView: View {
 private struct ResultRow: View {
     let item: FileItem
 
+    private static let home = NSHomeDirectory()
+
+    private var folderPath: String {
+        let p = item.url.deletingLastPathComponent().path
+        if p == Self.home { return "~" }
+        if p.hasPrefix(Self.home + "/") { return "~" + p.dropFirst(Self.home.count) }
+        return p
+    }
+
     var body: some View {
         HStack(spacing: 8) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
-                .resizable().frame(width: 20, height: 20)
+            FileIcon(url: item.url, modified: item.dateModified, size: 20)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name).lineLimit(1)
-                Text(item.url.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                Text(folderPath)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
             }
             Spacer()
@@ -237,6 +245,7 @@ extension CanvasModel {
             openRoot(item.url.deletingLastPathComponent(), replacing: false)
             active?.selection = [item.url]
             active?.anchor = item.url
+            active?.cursor = item.url
         }
     }
 }
