@@ -2,6 +2,7 @@ import Foundation
 
 /// Query language for the file index. Space-separated terms (double quotes group), all must match:
 /// - `report`            name contains "report" (substring, case-insensitive)
+/// - `docs/report`       path contains segments in order (e.g. `users/hadi/projects/arbor`, `~/docs/report`)
 /// - `.pdf`              extension is pdf
 /// - `>10mb` / `<500kb`  file size bounds (files only)
 /// - `/folder` / `/file` only folders / only files
@@ -12,6 +13,7 @@ import Foundation
 public struct SearchQuery: Equatable, Sendable {
     public enum Term: Equatable, Sendable {
         case text(String)
+        case path(String)
         case ext(String)
         case largerThan(Int64)
         case smallerThan(Int64)
@@ -37,6 +39,11 @@ public struct SearchQuery: Equatable, Sendable {
         terms.compactMap { if case .text(let t) = $0 { return t.lowercased() } else { return nil } }
     }
 
+    /// Path terms, in order.
+    public var pathTerms: [String] {
+        terms.compactMap { if case .path(let p) = $0 { return p } else { return nil } }
+    }
+
     static func tokenize(_ s: String) -> [String] {
         var tokens: [String] = []
         var cur = ""
@@ -59,6 +66,11 @@ public struct SearchQuery: Equatable, Sendable {
             return .scope(normalizeScope(String(raw.dropFirst(3))))
         }
         if s.hasPrefix("modified:"), let t = parseModified(String(s.dropFirst(9)), now: now) { return t }
+        if s == "/folder" || s == "/folders" { return .onlyFolders }
+        if s == "/file" || s == "/files" { return .onlyFiles }
+        if raw.contains("/") {
+            return .path(normalizePathTerm(raw))
+        }
         switch FilterQuery.parse(raw) {
         case .onlyFolders: return .onlyFolders
         case .onlyFiles: return .onlyFiles
@@ -71,6 +83,62 @@ public struct SearchQuery: Equatable, Sendable {
 
     static func normalizeScope(_ p: String) -> String {
         URL(fileURLWithPath: (p as NSString).expandingTildeInPath).canonicalFileURL.path
+    }
+
+    static func normalizePathTerm(_ p: String) -> String {
+        if p.hasPrefix("~/") {
+            let home = FileManager.default.homeDirectoryForCurrentUser.canonicalFileURL.path
+            let base = home.hasSuffix("/") ? String(home.dropLast()) : home
+            return base + String(p.dropFirst(1))
+        }
+        return p
+    }
+
+    static func pathParts(_ raw: String) -> (segments: [String], trailingSlash: Bool) {
+        let segments = raw.lowercased().split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        return (segments, raw.hasSuffix("/"))
+    }
+
+    /// Resolves a query that directly names an existing file or folder on disk
+    /// (e.g. `/Applications`, `~/Desktop`, or `users/hadi/documents/projects/arbor`),
+    /// including paths outside the index or with unquoted spaces.
+    public static func resolveDirectPath(_ raw: String) -> FileItem? {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.count >= 2, trimmed.hasPrefix("\""), trimmed.hasSuffix("\"") {
+            trimmed = String(trimmed.dropFirst().dropLast())
+        }
+        guard !trimmed.isEmpty, trimmed.contains("/") || trimmed == "~" else { return nil }
+        let lower = trimmed.lowercased()
+        if lower == "/folder" || lower == "/folders" || lower == "/file" || lower == "/files" { return nil }
+        if lower.hasPrefix("in:") || lower.hasPrefix("modified:") { return nil }
+        if trimmed.allSatisfy({ $0 == "/" }) { return nil }
+
+        let candidate: String
+        if trimmed == "~" {
+            candidate = FileManager.default.homeDirectoryForCurrentUser.path
+        } else if trimmed.hasPrefix("~/") {
+            candidate = (trimmed as NSString).expandingTildeInPath
+        } else if trimmed.hasPrefix("/") {
+            candidate = trimmed
+        } else {
+            candidate = "/" + trimmed
+        }
+
+        var st = stat()
+        guard stat(candidate, &st) == 0 else { return nil }
+        let url = URL(fileURLWithPath: candidate).canonicalFileURL
+        guard let v = try? url.resourceValues(forKeys: Set(IndexEntry.resourceKeys)) else { return nil }
+        let isDir = v.isDirectory ?? false
+        let name = url.lastPathComponent
+        return FileItem(
+            url: URL(fileURLWithPath: url.path, isDirectory: isDir),
+            name: name,
+            isDirectory: isDir,
+            isPackage: v.isPackage ?? false,
+            isHidden: name.hasPrefix("."),
+            size: isDir ? nil : v.fileSize.map(Int64.init),
+            dateModified: v.contentModificationDate
+        )
     }
 
     static func parseModified(_ s: String, now: Date) -> Term? {

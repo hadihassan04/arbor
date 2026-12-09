@@ -65,6 +65,106 @@ private func names(_ items: [FileItem]) -> [String] { items.map(\.name) }
         #expect(q.terms[5] == .modifiedAfter(now.addingTimeInterval(-7 * 86400)))
         if case .modifiedAfter = SearchQuery("modified:>2026-01-01").terms[0] {} else { Issue.record("no date") }
         #expect(SearchQuery("in:\"/a b\"").terms.count == 1)
+
+        // Path terms vs slash keywords.
+        let pq = SearchQuery("users/hadi/projects/arbor /folder /file .config/nvim \"my dir/a.txt\"")
+        #expect(pq.terms == [
+            .path("users/hadi/projects/arbor"),
+            .onlyFolders,
+            .onlyFiles,
+            .path(".config/nvim"),
+            .path("my dir/a.txt"),
+        ])
+        if case .path(let expanded) = SearchQuery("~/projects/arbor").terms.first {
+            let home = FileManager.default.homeDirectoryForCurrentUser.canonicalFileURL.path
+            #expect(expanded == "\(home)/projects/arbor")
+        } else {
+            Issue.record("tilde path not expanded")
+        }
+    }
+
+    @Test func searchByPath() async throws {
+        let fx = try Fixture(); defer { fx.cleanup() }
+        try fx.write("Users/hadi/Documents/Projects/arbor/Package.swift", size: 100)
+        try fx.write("Users/hadi/Documents/Projects/arbor/Sources/Arbor/Search.swift", size: 200)
+        try fx.write("Users/hadi/Documents/Projects/arbor-site/index.html", size: 50)
+        try fx.write("Users/hadi/Documents/Other/README.md", size: 30)
+        try fx.write("My Folder/nested file.txt", size: 12)
+        let (store, _) = try await fx.makeIndex()
+
+        // Contiguous path without leading slash, case-insensitive.
+        let exact = try await store.search("users/hadi/documents/projects/arbor")
+        #expect(exact.first?.url.path.hasSuffix("/Users/hadi/Documents/Projects/arbor") == true)
+        #expect(names(exact).contains("Package.swift"))
+        #expect(names(exact).contains("Search.swift"))
+        #expect(!names(exact).contains("README.md"))
+
+        // Non-contiguous segments (skipping intermediate folder, e.g. Documents).
+        let subseq = try await store.search("users/hadi/projects/arbor")
+        #expect(subseq.first?.url.path.hasSuffix("/Users/hadi/Documents/Projects/arbor") == true)
+        #expect(names(subseq).contains("Package.swift"))
+        #expect(names(subseq).contains("Search.swift"))
+        #expect(!names(subseq).contains("README.md"))
+
+        // Leading slash works the same way.
+        let leading = try await store.search("/users/hadi/projects/arbor")
+        #expect(leading.first?.url.path.hasSuffix("/Users/hadi/Documents/Projects/arbor") == true)
+
+        // Trailing slash limits to that folder and its descendants (excludes arbor-site).
+        let trailing = try await store.search("users/hadi/projects/arbor/")
+        #expect(trailing.first?.url.path.hasSuffix("/Users/hadi/Documents/Projects/arbor") == true)
+        #expect(names(trailing).contains("Package.swift"))
+        #expect(!names(trailing).contains("arbor-site"))
+        #expect(!names(trailing).contains("index.html"))
+
+        // Short (<3 char) trailing segment still matches via earlier trigram anchor.
+        let typing = try await store.search("users/hadi/projects/ar")
+        #expect(names(typing).contains("arbor"))
+        #expect(names(typing).contains("arbor-site"))
+        #expect(!names(typing).contains("README.md"))
+
+        // Parent + filename fragment.
+        let docsReport = try await store.search("docs/report")
+        #expect(docsReport.first?.name == "report.pdf")
+        #expect(names(docsReport).contains("Quarterly-Report-final.docx"))
+        #expect(!names(docsReport).contains("notes.txt"))
+        #expect(!names(docsReport).contains("summary.txt"))
+
+        // Combine path terms with extension, text, and folder filters.
+        let swiftInArbor = try await store.search("users/hadi/projects/arbor .swift")
+        #expect(Set(names(swiftInArbor)) == ["Package.swift", "Search.swift"])
+
+        let searchInArbor = try await store.search("users/hadi/projects/arbor search")
+        #expect(names(searchInArbor) == ["Search.swift"])
+
+        let foldersInArbor = try await store.search("users/hadi/projects/arbor/ /folder")
+        #expect(Set(names(foldersInArbor)) == ["arbor", "Sources", "Arbor"])
+
+        // Root-matching path prefix returns entries under the root.
+        let rootTail = fx.root.path.split(separator: "/").suffix(2).joined(separator: "/")
+        let underRoot = try await store.search(rootTail)
+        #expect(!underRoot.isEmpty)
+
+        // Bare slash returns no results instead of dumping the whole index.
+        #expect(try await store.search("/").isEmpty)
+
+        // Direct path resolution works with or without leading slash, and with unquoted spaces.
+        let directAbs = SearchQuery.resolveDirectPath(fx.root.path)
+        #expect(directAbs?.url.path == fx.root.path)
+        #expect(directAbs?.isDirectory == true)
+
+        let noLeadingSlash = String(fx.root.path.dropFirst()).lowercased()
+        let directNoSlash = SearchQuery.resolveDirectPath(noLeadingSlash)
+        #expect(directNoSlash?.url.path == fx.root.path)
+
+        let spacedFile = fx.root.appendingPathComponent("My Folder/nested file.txt").path
+        let directSpaced = SearchQuery.resolveDirectPath(spacedFile)
+        #expect(directSpaced?.url.path == spacedFile)
+        #expect(directSpaced?.name == "nested file.txt")
+
+        #expect(SearchQuery.resolveDirectPath("/") == nil)
+        #expect(SearchQuery.resolveDirectPath("/folder") == nil)
+        #expect(SearchQuery.resolveDirectPath("/definitely/does/not/exist/arbor") == nil)
     }
 
     @Test func indexAndSearch() async throws {

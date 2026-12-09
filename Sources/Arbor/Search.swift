@@ -104,8 +104,18 @@ final class SearchController {
     }
 
     func search(_ text: String, limit: Int = 200) async -> [FileItem] {
-        guard let service, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
-        return (try? await service.search(text, limit: limit)) ?? []
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
+        let service = self.service
+        async let direct = Task.detached(priority: .userInitiated) {
+            SearchQuery.resolveDirectPath(text)
+        }.value
+        var results: [FileItem] = if let service { (try? await service.search(text, limit: limit)) ?? [] } else { [] }
+        if let item = await direct {
+            results.removeAll { $0.url.path == item.url.path }
+            results.insert(item, at: 0)
+            if results.count > limit { results.removeLast(results.count - limit) }
+        }
+        return results
     }
 
     /// Index state for the status bar: only while indexing or after an error.
@@ -148,7 +158,7 @@ struct SearchResultsView: View {
             .padding(10)
             Divider()
             if results.isEmpty {
-                Text(isSearching ? "Searching…" : "No matches. Try  .pdf  >10mb  in:~/Documents  modified:<7d")
+                Text(isSearching ? "Searching…" : "No matches. Try  projects/arbor  .pdf  >10mb  in:~/Documents  modified:<7d")
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(20)
