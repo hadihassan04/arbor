@@ -401,6 +401,10 @@ public actor IndexStore {
                     conds.append("e.name_lc LIKE ? ESCAPE '\\'")
                     binds.append(.text("%" + Self.likeEscape(t) + "%"))
                 }
+            case .path(let raw):
+                let (segments, trailingSlash) = SearchQuery.pathParts(raw)
+                guard !segments.isEmpty else { return [] }
+                try appendPathCondition(segments: segments, trailingSlash: trailingSlash, conds: &conds, binds: &binds)
             case .ext(let e): conds.append("e.ext = ?"); binds.append(.text(e))
             case .largerThan(let n): conds.append("e.is_dir = 0 AND e.size > ?"); binds.append(.int(n))
             case .smallerThan(let n): conds.append("e.is_dir = 0 AND e.size < ?"); binds.append(.int(n))
@@ -425,6 +429,24 @@ public actor IndexStore {
             binds.append(.text(first))
             binds.append(.text(Self.likeEscape(first) + ".%"))
             binds.append(.text(Self.likeEscape(first) + "%"))
+        } else if let firstPath = q.pathTerms.first,
+                  case let segments = SearchQuery.pathParts(firstPath).segments,
+                  let last = segments.last {
+            let contiguous = segments.map(Self.likeEscape).joined(separator: "/")
+            let lastEsc = Self.likeEscape(last)
+            sql += """
+             ORDER BY CASE WHEN e.path LIKE ? ESCAPE '\\' OR e.path LIKE ? ESCAPE '\\' THEN 0
+                           WHEN e.name_lc = ? OR e.name_lc LIKE ? ESCAPE '\\' THEN 1
+                           WHEN e.name_lc LIKE ? ESCAPE '\\' THEN 2
+                           WHEN e.name_lc LIKE ? ESCAPE '\\' THEN 3 ELSE 4 END,
+                      length(e.path), e.path
+            """
+            binds.append(.text("%/" + contiguous))
+            binds.append(.text("%/" + contiguous + ".%"))
+            binds.append(.text(last))
+            binds.append(.text(lastEsc + ".%"))
+            binds.append(.text(lastEsc + "%"))
+            binds.append(.text("%" + lastEsc + "%"))
         } else {
             sql += " ORDER BY length(e.path), e.path"
         }
@@ -446,6 +468,125 @@ public actor IndexStore {
                 dateModified: sqlite3_column_type(s, 5) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(s, 5))
             )
         }
+    }
+
+    /// Translates a path term (`users/hadi/projects/arbor`) into SQL conditions.
+    /// Uses FTS5 trigram on the last >=3-char segment plus B-tree range scans over matching
+    /// directories so path queries stay indexed without a separate path FTS table; falls back
+    /// to `LIKE` when no segment is trigram-eligible, roots aren't recorded yet, or too many
+    /// directories match.
+    private func appendPathCondition(segments: [String], trailingSlash: Bool,
+                                     conds: inout [String], binds: inout [Bind]) throws {
+        let escaped = segments.map(Self.likeEscape)
+        let fullLike = "%" + escaped.joined(separator: "%/%") + "%"
+        let dirLike = "%" + escaped.joined(separator: "%/%") + "/%"
+        let exactDirLike = "%" + escaped.joined(separator: "%/%")
+
+        func appendFallback() {
+            if trailingSlash {
+                conds.append("(e.path LIKE ? ESCAPE '\\' OR (e.is_dir = 1 AND e.path LIKE ? ESCAPE '\\'))")
+                binds.append(.text(dirLike))
+                binds.append(.text(exactDirLike))
+            } else {
+                conds.append("e.path LIKE ? ESCAPE '\\'")
+                binds.append(.text(fullLike))
+            }
+        }
+
+        guard usesTrigram, let anchorIdx = segments.lastIndex(where: { $0.count >= 3 }) else {
+            appendFallback()
+            return
+        }
+        let roots: [String] = try query("SELECT path FROM roots") {
+            String(cString: sqlite3_column_text($0, 0))
+        }
+        guard !roots.isEmpty else {
+            appendFallback()
+            return
+        }
+
+        let anchor = segments[anchorIdx]
+        let anchorFts = "\"" + anchor.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        let prefixSegments = Array(segments[...anchorIdx])
+        let isLast = anchorIdx == segments.count - 1
+        let dirPattern = (isLast && trailingSlash)
+            ? exactDirLike
+            : "%" + prefixSegments.map(Self.likeEscape).joined(separator: "%/%") + "%"
+
+        let matchedEntryDirs: [String] = try query("""
+            SELECT e.path FROM entries e
+            WHERE e.is_dir = 1
+              AND e.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)
+              AND e.path LIKE ? ESCAPE '\\'
+            LIMIT 65
+            """, [.text(anchorFts), .text(dirPattern)]) {
+            String(cString: sqlite3_column_text($0, 0))
+        }
+        guard matchedEntryDirs.count <= 64 else {
+            appendFallback()
+            return
+        }
+
+        let matchedRootDirs = roots.filter {
+            Self.pathMatches($0, segments: prefixSegments, trailingSlash: isLast && trailingSlash)
+        }
+        var dirs: [String] = []
+        for d in (matchedRootDirs + matchedEntryDirs).sorted(by: { $0.count < $1.count }) {
+            if dirs.contains(where: { d == $0 || d.hasPrefix($0 == "/" ? "/" : $0 + "/") }) { continue }
+            dirs.append(d)
+        }
+
+        if isLast {
+            var branches: [String] = []
+            var branchBinds: [Bind] = []
+            if trailingSlash {
+                branches.append("(e.is_dir = 1 AND e.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?) AND e.path LIKE ? ESCAPE '\\')")
+                branchBinds.append(.text(anchorFts))
+                branchBinds.append(.text(exactDirLike))
+            } else {
+                branches.append("(e.id IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?) AND e.path LIKE ? ESCAPE '\\')")
+                branchBinds.append(.text(anchorFts))
+                branchBinds.append(.text(fullLike))
+            }
+            for d in dirs {
+                let (lo, hi) = Self.descendantBounds(d)
+                branches.append("(e.path > ? AND e.path < ?)")
+                branchBinds.append(.text(lo))
+                branchBinds.append(.text(hi))
+            }
+            conds.append("(" + branches.joined(separator: " OR ") + ")")
+            binds.append(contentsOf: branchBinds)
+        } else {
+            guard !dirs.isEmpty else {
+                conds.append("0 = 1")
+                return
+            }
+            var rangeBranches: [String] = []
+            for d in dirs {
+                let (lo, hi) = Self.descendantBounds(d)
+                rangeBranches.append("(e.path > ? AND e.path < ?)")
+                binds.append(.text(lo))
+                binds.append(.text(hi))
+            }
+            conds.append("(" + rangeBranches.joined(separator: " OR ") + ")")
+            appendFallback()
+        }
+    }
+
+    static func pathMatches(_ path: String, segments: [String], trailingSlash: Bool) -> Bool {
+        guard !segments.isEmpty else { return false }
+        let hay = trailingSlash ? (path.lowercased() + "/") : path.lowercased()
+        var cursor = hay.startIndex
+        for (i, seg) in segments.enumerated() {
+            let needle = (trailingSlash && i == segments.count - 1) ? (seg + "/") : seg
+            guard let found = hay[cursor...].range(of: needle) else { return false }
+            cursor = found.upperBound
+            if i + 1 < segments.count {
+                guard let slash = hay[cursor...].firstIndex(of: "/") else { return false }
+                cursor = hay.index(after: slash)
+            }
+        }
+        return true
     }
 
     private static func likeEscape(_ s: String) -> String {
