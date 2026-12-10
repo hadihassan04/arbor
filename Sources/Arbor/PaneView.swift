@@ -199,9 +199,32 @@ struct PaneView: View {
     func renameField(_ item: FileItem) -> some View {
         TextField("Name", text: $renameText)
             .focused($renameFocused)
-            .onAppear { renameText = item.name; renameFocused = true }
+            .onAppear {
+                renameText = item.name
+                renameFocused = true
+                selectRenameText(for: item)
+            }
+            .onChange(of: renameFocused) { _, focused in
+                if focused { selectRenameText(for: item) }
+            }
             .onSubmit { commitRename(item) }
             .onExitCommand { pane.renaming = nil }
+    }
+
+    /// Highlights the text inside the inline rename field (stem only for files with an extension).
+    private func selectRenameText(for item: FileItem) {
+        let name = item.name
+        let isFolder = item.isFolder
+        DispatchQueue.main.async {
+            guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+            let length: Int
+            if !isFolder, let dot = name.lastIndex(of: "."), dot != name.startIndex {
+                length = name[..<dot].utf16.count
+            } else {
+                length = name.utf16.count
+            }
+            editor.setSelectedRange(NSRange(location: 0, length: length))
+        }
     }
 
     /// Drags the whole selection if the row is part of it, otherwise just the row.
@@ -262,6 +285,7 @@ struct PaneView: View {
         guard !newName.isEmpty, newName != item.name else { return }
         let newURL = item.url.deletingLastPathComponent().appendingPathComponent(newName)
         FileOps.rename(item.url, to: newName) {
+            model.didRename(item.url, to: newURL)
             pane.selection = [newURL]
             pane.anchor = newURL
             pane.cursor = newURL

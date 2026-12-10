@@ -34,7 +34,7 @@ struct ItemMenu: View {
         Divider()
         Button("New Folder with Selection (\(targets.count) \(targets.count == 1 ? "Item" : "Items"))") {
             if let folder = FileOps.newFolderWithSelection(targets, in: pane.url) {
-                pane.reloadAndRename(folder)
+                model.openNewFolder(folder, from: pane)
             }
         }
         Divider()
@@ -62,7 +62,7 @@ struct PaneMenu: View {
 
     var body: some View {
         Button("New Folder") {
-            if let folder = FileOps.newFolder(in: pane.url) { pane.reloadAndRename(folder) }
+            if let folder = FileOps.newFolder(in: pane.url) { model.openNewFolder(folder, from: pane) }
         }
         Button(FileClipboard.isCut ? "Move Items Here" : "Paste") { FileClipboard.paste(into: pane.url) }
             .disabled(!FileClipboard.canPaste)
@@ -169,15 +169,17 @@ struct ArborCommands: Commands {
             .disabled(model?.active?.selection.isEmpty ?? true)
 
             Button("New Folder") {
-                if let p = model?.active, let folder = FileOps.newFolder(in: p.url) { p.reloadAndRename(folder) }
+                if let m = model, let p = m.active, let folder = FileOps.newFolder(in: p.url) {
+                    m.openNewFolder(folder, from: p)
+                }
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(model?.active == nil)
 
             Button("New Folder with Selection") {
-                if let p = model?.active,
+                if let m = model, let p = m.active,
                    let folder = FileOps.newFolderWithSelection(p.selectedItems.map(\.url), in: p.url) {
-                    p.reloadAndRename(folder)
+                    m.openNewFolder(folder, from: p)
                 }
             }
             .keyboardShortcut("n", modifiers: [.control, .command])

@@ -72,26 +72,8 @@ struct PreviewPaneView: View {
         } else if model.showsLive(preview) {
             if preview.kind == .media {
                 VStack(spacing: 0) {
-                    ZStack {
-                        if preview.hasVideo {
-                            PreviewHost(
-                                preview: preview,
-                                revision: preview.viewRevision,
-                                onClick: { model.activatePreview(preview.id) },
-                                onPrimaryClick: { preview.togglePlayback() }
-                            )
-                        } else {
-                            placeholder
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    model.activatePreview(preview.id)
-                                    preview.togglePlayback()
-                                }
-                        }
-                        if preview.isLoading { ProgressView().controlSize(.small) }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    MediaSurfaceView(model: model, preview: preview)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     Divider()
                     MediaControlsBar(preview: preview)
                 }
@@ -126,33 +108,25 @@ private struct PreviewHost: NSViewRepresentable {
     /// Changes when the live view is replaced, to trigger `updateNSView`.
     let revision: Int
     let onClick: @MainActor () -> Void
-    var onPrimaryClick: (@MainActor () -> Void)? = nil
 
     func makeNSView(context: Context) -> Container {
         let c = Container()
         c.onClick = onClick
-        c.onPrimaryClick = onPrimaryClick
-        let primary = NSClickGestureRecognizer(target: c, action: #selector(Container.primaryClicked))
-        primary.delaysPrimaryMouseButtonEvents = false
-        primary.buttonMask = 0x1 // left
-        c.addGestureRecognizer(primary)
-        let secondary = NSClickGestureRecognizer(target: c, action: #selector(Container.secondaryClicked))
-        secondary.delaysSecondaryMouseButtonEvents = false
-        secondary.buttonMask = 0x2 // right
-        c.addGestureRecognizer(secondary)
+        let click = NSClickGestureRecognizer(target: c, action: #selector(Container.clicked))
+        click.delaysPrimaryMouseButtonEvents = false
+        click.buttonMask = 0x3 // left and right
+        c.addGestureRecognizer(click)
         c.adopt(preview.liveView)
         return c
     }
 
     func updateNSView(_ c: Container, context: Context) {
         c.onClick = onClick
-        c.onPrimaryClick = onPrimaryClick
         c.adopt(preview.liveView)
     }
 
     final class Container: NSView {
         var onClick: (@MainActor () -> Void)?
-        var onPrimaryClick: (@MainActor () -> Void)?
 
         func adopt(_ view: NSView?) {
             for sub in subviews where sub !== view { sub.removeFromSuperview() }
@@ -163,12 +137,7 @@ private struct PreviewHost: NSViewRepresentable {
             addSubview(view)
         }
 
-        @objc func primaryClicked() {
-            onClick?()
-            onPrimaryClick?()
-        }
-
-        @objc func secondaryClicked() { onClick?() }
+        @objc func clicked() { onClick?() }
 
         /// Size changes (pane resize, settings) re-wrap text here, during layout,
         /// so NSTextView never has to resize itself while drawing.
@@ -201,6 +170,60 @@ struct PreviewMenu: View {
         Button("Reload Preview") { preview.reload() }
         if model.isResized(preview.id) { Button("Reset Size") { model.resetSize(preview.id) } }
         Button("Close Preview") { model.close(preview.id) }
+    }
+}
+
+/// Video/audio preview surface with click-to-play/pause and a center play/pause badge.
+private struct MediaSurfaceView: View {
+    let model: CanvasModel
+    let preview: PreviewState
+    @ViewState private var hovering = false
+
+    private var showBadge: Bool {
+        !preview.isLoading && (!preview.isPlaying || hovering)
+    }
+
+    var body: some View {
+        ZStack {
+            if preview.hasVideo {
+                PreviewHost(
+                    preview: preview,
+                    revision: preview.viewRevision,
+                    onClick: { model.activatePreview(preview.id) }
+                )
+            } else {
+                FileIcon(url: preview.url, size: 96)
+                    .opacity(0.8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            // Captures left-clicks above AVPlayerView so internal AVKit recognizers
+            // can't swallow play/pause taps.
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    model.activatePreview(preview.id)
+                    preview.togglePlayback()
+                }
+                .onHover { hovering = $0 }
+
+            if showBadge {
+                Image(systemName: preview.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .offset(x: preview.isPlaying ? 0 : 2)
+                    .frame(width: 56, height: 56)
+                    .background(.black.opacity(0.48), in: Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+                    .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+
+            if preview.isLoading { ProgressView().controlSize(.small) }
+        }
+        .animation(.easeOut(duration: 0.16), value: showBadge)
+        .animation(.easeOut(duration: 0.16), value: preview.isPlaying)
     }
 }
 

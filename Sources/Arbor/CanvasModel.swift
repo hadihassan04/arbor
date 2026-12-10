@@ -224,6 +224,29 @@ final class CanvasModel {
         activePane = child
     }
 
+    /// Reloads `pane` to focus inline rename on a newly created folder and opens it
+    /// in the tree next to `pane` without stealing focus from the rename field.
+    func openNewFolder(_ folder: URL, from pane: PaneState) {
+        pane.reloadAndRename(folder)
+        guard let child = graph.openChild(folder, from: pane.id, pin: true) else { return }
+        syncPanes()
+        if panes[child] == nil {
+            panes[child] = PaneState(id: child, url: folder, showHidden: showHidden)
+        }
+        revealRequest = child
+    }
+
+    /// Updates any open folder panes pointing at `oldURL` after a rename.
+    func didRename(_ oldURL: URL, to newURL: URL) {
+        let target = oldURL.standardizedFileURL
+        for id in graph.order where graph[id]?.url.standardizedFileURL == target {
+            guard let state = panes[id] else { continue }
+            graph.retarget(id, to: newURL)
+            syncPanes()
+            state.retarget(newURL)
+        }
+    }
+
     func close(_ pane: PaneID) {
         cancelPendingPreview(for: pane)
         let parent = graph[pane]?.parent

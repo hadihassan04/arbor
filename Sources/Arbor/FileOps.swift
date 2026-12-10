@@ -21,22 +21,22 @@ enum FileOps {
         }
     }
 
-    /// Creates "untitled folder", "untitled folder 2", … and returns its URL.
+    /// Creates "New Folder", "New Folder 2", … and returns its URL.
     @discardableResult
     static func newFolder(in folder: URL) -> URL? {
-        let url = FileNaming.uniqueURL(in: folder, base: "untitled folder", ext: "", first: 1) { base, n in
+        let url = FileNaming.uniqueURL(in: folder, base: "New Folder", ext: "", first: 1) { base, n in
             n == 1 ? base : "\(base) \(n)"
         }
         return perform { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false) } ? url : nil
     }
 
-    /// Creates "New Folder With Items" in `folder` and moves `urls` into it (Finder-style).
+    /// Creates "New Folder" in `folder` and moves `urls` into it.
     /// Returns the new folder's URL if at least one item was moved.
     @discardableResult
     static func newFolderWithSelection(_ urls: [URL], in folder: URL) -> URL? {
         guard !urls.isEmpty else { return nil }
         let fm = FileManager.default
-        let destFolder = FileNaming.uniqueURL(in: folder, base: "New Folder With Items", ext: "", first: 1) { base, n in
+        let destFolder = FileNaming.uniqueURL(in: folder, base: "New Folder", ext: "", first: 1) { base, n in
             n == 1 ? base : "\(base) \(n)"
         }
         guard perform({ try fm.createDirectory(at: destFolder, withIntermediateDirectories: false) }) else {

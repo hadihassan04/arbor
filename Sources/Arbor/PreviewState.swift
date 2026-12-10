@@ -472,6 +472,7 @@ final class PreviewState {
         let v = AVPlayerView()
         v.controlsStyle = .none
         v.showsFullScreenToggleButton = false
+        v.allowsVideoFrameAnalysis = false
         return v
     }
 
