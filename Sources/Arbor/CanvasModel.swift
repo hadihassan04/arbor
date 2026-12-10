@@ -24,9 +24,10 @@ enum Metrics {
     static var showBranchLines: Bool { AppSettings.bool(.showBranchLines, default: true) }
     /// Default size of a preview pane (canvas points).
     static let previewSize = CGSize(width: 560, height: 640)
-    /// Images fit their aspect ratio inside this content box (below the header).
+    /// Images and videos fit their aspect ratio inside this content box (below the header).
     static let previewImageBox = CGSize(width: 720, height: 720)
     static let previewMinContent = CGSize(width: 360, height: 200)
+    static let mediaControlsHeight: CGFloat = 36
     /// Limits for panes resized by hand.
     static let minPaneSize = CGSize(width: 300, height: 160)
     static let maxPaneSize = CGSize(width: 1800, height: 1600)
@@ -214,6 +215,7 @@ final class CanvasModel {
     /// Opens a folder from a row of `pane` as a linked child pane.
     func openFolder(_ item: FileItem, from pane: PaneID, pin: Bool) {
         guard item.isFolder else { return }
+        if !pin { cancelPendingPreview(for: pane) }
         guard let child = graph.openChild(item.url, from: pane, pin: pin) else { return }
         syncPanes()
         if panes[child] == nil {
@@ -223,6 +225,7 @@ final class CanvasModel {
     }
 
     func close(_ pane: PaneID) {
+        cancelPendingPreview(for: pane)
         let parent = graph[pane]?.parent
         graph.close(pane)
         syncPanes()
@@ -267,6 +270,7 @@ final class CanvasModel {
         guard let state = panes[pane] else { return }
         let parentURL = state.url.deletingLastPathComponent()
         guard parentURL != state.url else { return }
+        cancelPendingPreview(for: pane)
         graph.retarget(pane, to: parentURL)
         syncPanes()
         state.retarget(parentURL)
@@ -284,6 +288,7 @@ final class CanvasModel {
         if customSizes.keys.contains(where: { graph[$0] == nil }) {
             customSizes = customSizes.filter { graph[$0.key] != nil }
         }
+        for id in pendingPreviews.keys where graph[id] == nil { cancelPendingPreview(for: id) }
         let gone = previews.keys.filter { graph[$0] == nil }
         guard !gone.isEmpty else { return }
         for id in gone { previews[id]?.teardown(); previews[id] = nil }
@@ -299,6 +304,7 @@ final class CanvasModel {
     }
 
     private func removeAllPreviews() {
+        cancelAllPendingPreviews()
         previews.values.forEach { $0.teardown() }
         previews = [:]
         previewRecency = []
@@ -306,20 +312,95 @@ final class CanvasModel {
 
     // MARK: Previews
 
-    /// Shows `file` in the preview linked to `pane` (re-targeting its unpinned preview).
-    @discardableResult
-    func openPreview(_ file: URL, from pane: PaneID, pin: Bool = false, activate: Bool = false) -> PaneID? {
-        guard let id = graph.openPreview(file, from: pane, pin: pin) else { return nil }
-        syncPanes()
-        if let existing = previews[id] {
-            existing.retarget(file)
-        } else {
-            previews[id] = PreviewState(id: id, url: file)
-            revealRequest = id
+    private struct PendingPreview {
+        let url: URL
+        var pin: Bool
+        var activate: Bool
+        let state: PreviewState
+        let task: Task<Void, Never>
+    }
+
+    @ObservationIgnored private var pendingPreviews: [PaneID: PendingPreview] = [:]
+
+    private func cancelPendingPreview(for pane: PaneID) {
+        if let pending = pendingPreviews.removeValue(forKey: pane) {
+            pending.task.cancel()
+            pending.state.teardown()
         }
-        touchPreview(id)
-        if activate { activePane = id }
-        return id
+    }
+
+    private func cancelAllPendingPreviews() {
+        for pending in pendingPreviews.values {
+            pending.task.cancel()
+            pending.state.teardown()
+        }
+        pendingPreviews.removeAll()
+    }
+
+    /// Shows `file` in the preview linked to `pane` (re-targeting its unpinned preview).
+    /// New preview panes preload off-screen first so they open already rendered at their
+    /// final aspect-ratio size instead of popping from the default frame.
+    func openPreview(_ file: URL, from pane: PaneID, pin: Bool = false, activate: Bool = false) {
+        guard let parentNode = graph[pane], parentNode.kind != .preview else { return }
+        let target = file.standardizedFileURL
+
+        // Already open under this pane: reuse immediately (and pin if requested).
+        if let existingID = graph.child(of: pane, showing: target), graph[existingID]?.kind == .preview {
+            _ = graph.openPreview(file, from: pane, pin: pin)
+            syncPanes()
+            touchPreview(existingID)
+            if activate { activePane = existingID }
+            return
+        }
+
+        // Unpinned preview already open: retarget in place (keeps old content until ready).
+        if !pin, let existingID = graph.previewChild(of: pane), let existing = previews[existingID] {
+            cancelPendingPreview(for: pane)
+            _ = graph.openPreview(file, from: pane, pin: false)
+            syncPanes()
+            existing.retarget(file, autoplay: true)
+            touchPreview(existingID)
+            if activate { activePane = existingID }
+            return
+        }
+
+        // Brand-new preview pane: deduplicate back-to-back calls (e.g. click + selectionChanged).
+        if var pending = pendingPreviews[pane], pending.url == target {
+            if pin { pending.pin = true }
+            if activate { pending.activate = true }
+            pendingPreviews[pane] = pending
+            return
+        }
+
+        cancelPendingPreview(for: pane)
+        let state = PreviewState(id: PaneID(), url: file)
+        let task = Task { @MainActor [weak self] in
+            await state.waitUntilReady()
+            guard !Task.isCancelled, let self,
+                  let pending = self.pendingPreviews[pane], pending.state === state else {
+                state.teardown()
+                return
+            }
+            self.pendingPreviews.removeValue(forKey: pane)
+            guard self.graph[pane] != nil,
+                  let id = self.graph.openPreview(file, from: pane, pin: pending.pin) else {
+                state.teardown()
+                return
+            }
+            self.syncPanes()
+            if let existing = self.previews[id] {
+                state.teardown()
+                existing.retarget(file, autoplay: true)
+            } else {
+                state.id = id
+                self.previews[id] = state
+                self.revealRequest = id
+                state.play()
+            }
+            self.touchPreview(id)
+            if pending.activate { self.activePane = id }
+        }
+        pendingPreviews[pane] = PendingPreview(url: target, pin: pin, activate: activate, state: state, task: task)
     }
 
     /// Menu "Toggle Preview Pane": opens the preview for the selection, or closes the pane's
@@ -424,12 +505,25 @@ final class CanvasModel {
     }
 
     private func previewSize(_ p: PreviewState) -> CGSize {
-        guard p.kind == .image, let px = p.pixelSize, px.width > 0, px.height > 0 else { return Metrics.previewSize }
         let box = Metrics.previewImageBox, minC = Metrics.previewMinContent
-        let s = min(box.width / px.width, box.height / px.height, 1)
-        let w = max((px.width * s).rounded(), minC.width) + 12   // + image padding
-        let h = max((px.height * s).rounded(), minC.height) + 12
-        return CGSize(width: w, height: h + Metrics.headerHeight + 1)
+        if p.kind == .image, let px = p.pixelSize, px.width > 0, px.height > 0 {
+            let s = min(box.width / px.width, box.height / px.height, 1)
+            let w = max((px.width * s).rounded(), minC.width) + 12   // + image padding
+            let h = max((px.height * s).rounded(), minC.height) + 12
+            return CGSize(width: w, height: h + Metrics.headerHeight + 1)
+        }
+        if p.kind == .media {
+            if p.hasVideo, let px = p.pixelSize, px.width > 0, px.height > 0 {
+                let s = min(box.width / px.width, box.height / px.height, 1)
+                let w = max((px.width * s).rounded(), minC.width)
+                let h = max((px.height * s).rounded(), minC.height)
+                return CGSize(width: w, height: h + Metrics.headerHeight + 1 + Metrics.mediaControlsHeight + 1)
+            }
+            if !p.hasVideo {
+                return CGSize(width: 400, height: 240)
+            }
+        }
+        return Metrics.previewSize
     }
 
     // MARK: Manual arrangement

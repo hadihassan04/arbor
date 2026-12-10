@@ -73,7 +73,7 @@ final class PreviewState {
     /// Text is laid out eagerly (see `PreviewHost.Container`), so keep it modest.
     static let textLimit = 512 * 1024
 
-    let id: PaneID
+    var id: PaneID
     private(set) var url: URL
     private(set) var title: String
     private(set) var kind: PreviewContentKind
@@ -89,12 +89,23 @@ final class PreviewState {
     private(set) var info = ""
     /// Bumped whenever the live view was replaced, so the host re-parents it.
     private(set) var viewRevision = 0
+    /// Playback state for `.media` previews (driven by SwiftUI controls so AVPlayerView's
+    /// hover-tracking controls aren't disrupted by canvas transforms/clipping).
+    private(set) var isPlaying = false
+    private(set) var currentTime: Double = 0
+    private(set) var duration: Double = 0
+    private(set) var isMuted = false
+    private(set) var hasVideo = true
 
     @ObservationIgnored private(set) var liveView: NSView?
     @ObservationIgnored private var pdfDocument: PDFDocument?
     @ObservationIgnored private var player: AVPlayer?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var statusObserver: NSKeyValueObservation?
     @ObservationIgnored private var text: NSAttributedString?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingURL: URL?
     @ObservationIgnored private var generation = 0
 
     init(id: PaneID, url: URL) {
@@ -102,34 +113,76 @@ final class PreviewState {
         self.url = url
         self.title = FileManager.default.displayName(atPath: url.path)
         self.kind = PreviewContentKind.quickDetect(url) ?? .quickLook
-        load(delay: false)
+        load(target: url, delay: false)
     }
 
-    /// Shows another file in this pane (selection moved). Loads after a short debounce.
-    func retarget(_ newURL: URL) {
-        guard newURL.standardizedFileURL != url.standardizedFileURL else { return }
-        url = newURL
-        title = FileManager.default.displayName(atPath: newURL.path)
-        let newKind = PreviewContentKind.quickDetect(newURL) ?? .quickLook
-        if newKind != kind { dropLiveView() }
-        kind = newKind
-        pixelSize = nil
-        if newKind != .image { image = nil }
-        snapshot = nil
-        error = nil
-        load(delay: true)
+    /// Shows another file in this pane (selection moved). Keeps the current content
+    /// and size on screen until the new file finishes decoding, so nothing flashes or pops.
+    func retarget(_ newURL: URL, autoplay: Bool = false) {
+        let current = (pendingURL ?? url).standardizedFileURL
+        guard newURL.standardizedFileURL != current else { return }
+        pendingURL = newURL
+        load(target: newURL, delay: true, autoplay: autoplay)
     }
 
     func reload() {
         dropLiveView()
-        load(delay: false)
+        load(target: pendingURL ?? url, delay: false, autoplay: false)
+    }
+
+    /// Starts playback for a video preview (used when opened by clicking).
+    func play() {
+        guard kind == .media, hasVideo, let player else { return }
+        if duration > 0, currentTime >= duration - 0.15 {
+            player.seek(to: .zero)
+            currentTime = 0
+        }
+        player.play()
+        isPlaying = true
+    }
+
+    /// Waits until the current initial load completes (or `timeout` elapses) so a new
+    /// preview pane can open at its final size with rendered content.
+    func waitUntilReady(timeout: Duration = .milliseconds(600)) async {
+        guard isLoading, let task = loadTask else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await task.value }
+            group.addTask { try? await Task.sleep(for: timeout) }
+            await group.next()
+            group.cancelAll()
+        }
     }
 
     /// Space on an audio/video preview. Returns false for other kinds.
+    @discardableResult
     func togglePlayback() -> Bool {
         guard kind == .media, let player else { return false }
-        if player.timeControlStatus == .paused { player.play() } else { player.pause() }
+        if player.timeControlStatus == .paused {
+            if duration > 0, currentTime >= duration - 0.15 {
+                player.seek(to: .zero)
+                currentTime = 0
+            }
+            player.play()
+            isPlaying = true
+        } else {
+            player.pause()
+            isPlaying = false
+        }
         return true
+    }
+
+    func seek(to seconds: Double) {
+        guard kind == .media, let player else { return }
+        let clamped = max(0, min(seconds, duration))
+        currentTime = clamped
+        let time = CMTime(seconds: clamped, preferredTimescale: 600)
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func toggleMute() {
+        guard kind == .media, let player else { return }
+        player.isMuted.toggle()
+        isMuted = player.isMuted
     }
 
     /// Releases everything heavy. Called when the pane closes.
@@ -144,63 +197,114 @@ final class PreviewState {
 
     // MARK: Loading
 
-    private func load(delay: Bool) {
+    private func load(target: URL, delay: Bool, autoplay: Bool = false) {
         loadTask?.cancel()
         generation += 1
-        let gen = generation, target = url, guessedKind = PreviewContentKind.quickDetect(target)
+        let gen = generation, guessedKind = PreviewContentKind.quickDetect(target)
         isLoading = true
         loadTask = Task { [weak self] in
             if delay {
                 try? await Task.sleep(for: .milliseconds(120))
                 if Task.isCancelled { return }
             }
-            await self?.loadContent(target, guessedKind: guessedKind, generation: gen)
+            await self?.loadContent(target, guessedKind: guessedKind, generation: gen, autoplay: autoplay)
         }
     }
 
     private func isCurrent(_ gen: Int) -> Bool { gen == generation && !Task.isCancelled }
 
-    private func loadContent(_ target: URL, guessedKind: PreviewContentKind?, generation gen: Int) async {
+    /// Atomically transitions visible metadata and drops incompatible live views right
+    /// as the newly decoded content is ready to display.
+    private func commitTarget(_ target: URL, kind resolvedKind: PreviewContentKind) {
+        if resolvedKind != kind { dropLiveView() }
+        if resolvedKind != .image { image = nil }
+        if resolvedKind != .image && resolvedKind != .media { pixelSize = nil }
+        url = target
+        title = FileManager.default.displayName(atPath: target.path)
+        kind = resolvedKind
+        snapshot = nil
+        error = nil
+        if pendingURL?.standardizedFileURL == target.standardizedFileURL { pendingURL = nil }
+    }
+
+    private func loadContent(_ target: URL, guessedKind: PreviewContentKind?, generation gen: Int, autoplay: Bool) async {
         // Resolve exact content kind and byte size off the main thread.
         let meta = await Task.detached(priority: .userInitiated) { () -> (PreviewContentKind, Int64?) in
             (guessedKind ?? PreviewContentKind.detect(target), Self.fileSize(target))
         }.value
         guard isCurrent(gen) else { return }
         let resolvedKind = meta.0
-        if resolvedKind != kind {
-            dropLiveView()
-            kind = resolvedKind
-        }
         let byteSize = meta.1
-        info = byteSize.map(Formatters.size) ?? ""
+        let sizeText = byteSize.map(Formatters.size) ?? ""
         switch resolvedKind {
         case .image:
             let decoded = await Self.decodeImageWithSize(target)
             guard isCurrent(gen) else { return }
             if let loaded = decoded.image {
+                commitTarget(target, kind: .image)
                 image = loaded
                 pixelSize = decoded.pixelSize ?? loaded.size
-                if let s = pixelSize { info = "\(Int(s.width))×\(Int(s.height))  " + info }
+                info = pixelSize.map { "\(Int($0.width))×\(Int($0.height))  " + sizeText } ?? sizeText
             } else {
-                fallBackToQuickLook()
+                commitTarget(target, kind: .quickLook)
+                info = sizeText
+                configureLiveView()
             }
         case .pdf:
             let boxed = await Task.detached(priority: .userInitiated) {
                 PDFDocument(url: target).map(UncheckedBox.init)
             }.value
             guard isCurrent(gen) else { return }
-            guard let doc = boxed?.value else { fallBackToQuickLook(); break }
+            guard let doc = boxed?.value else {
+                commitTarget(target, kind: .quickLook)
+                info = sizeText
+                configureLiveView()
+                break
+            }
+            commitTarget(target, kind: .pdf)
             pdfDocument = doc
-            info = "\(doc.pageCount) page\(doc.pageCount == 1 ? "" : "s")  " + info
+            info = "\(doc.pageCount) page\(doc.pageCount == 1 ? "" : "s")  " + sizeText
             configureLiveView()
         case .media:
             let asset = AVURLAsset(url: target)
             let playable = (try? await asset.load(.isPlayable)) ?? false
             guard isCurrent(gen) else { return }
-            guard playable else { fallBackToQuickLook(); break }
+            guard playable else {
+                commitTarget(target, kind: .quickLook)
+                info = sizeText
+                configureLiveView()
+                break
+            }
+            let loadedDuration = (try? await asset.load(.duration)).map(CMTimeGetSeconds)
+            let videoTracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
+            var videoSize: CGSize?
+            if let track = videoTracks.first,
+               let natural = try? await track.load(.naturalSize) {
+                let transform = (try? await track.load(.preferredTransform)) ?? .identity
+                let t = natural.applying(transform)
+                let w = abs(t.width), h = abs(t.height)
+                if w > 0, h > 0 { videoSize = CGSize(width: w, height: h) }
+            }
+            guard isCurrent(gen) else { return }
+            commitTarget(target, kind: .media)
+            clearMediaObservers()
             player?.pause()
-            player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+            let item = AVPlayerItem(asset: asset)
+            let newPlayer = AVPlayer(playerItem: item)
+            player = newPlayer
+            hasVideo = !videoTracks.isEmpty
+            pixelSize = videoSize
+            info = videoSize.map { "\(Int($0.width.rounded()))×\(Int($0.height.rounded()))  " + sizeText } ?? sizeText
+            duration = (loadedDuration?.isFinite == true && (loadedDuration ?? 0) > 0) ? loadedDuration! : 0
+            currentTime = 0
+            isPlaying = false
+            isMuted = false
+            attachMediaObservers(to: newPlayer, item: item)
             configureLiveView()
+            if autoplay, hasVideo {
+                newPlayer.play()
+                isPlaying = true
+            }
         case .text:
             let limit = Self.textLimit
             let data = await Task.detached(priority: .userInitiated) { () -> Data? in
@@ -209,6 +313,8 @@ final class PreviewState {
                 return try? h.read(upToCount: limit)
             }.value
             guard isCurrent(gen) else { return }
+            commitTarget(target, kind: .text)
+            info = sizeText
             guard let data else { error = "Can't read this file."; break }
             var string = String(data: data, encoding: .utf8)
                 ?? String(data: data.dropLast(3), encoding: .utf8)
@@ -223,28 +329,33 @@ final class PreviewState {
             configureLiveView()
         case .richText:
             let isFlatFile = target.pathExtension.lowercased() == "rtf"
+            let loadedText: NSAttributedString?
             if isFlatFile {
                 let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: target) }.value
                 guard isCurrent(gen) else { return }
-                text = data.flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
+                loadedText = data.flatMap { NSAttributedString(rtf: $0, documentAttributes: nil) }
             } else {
-                text = try? NSAttributedString(url: target, options: [:], documentAttributes: nil)
+                loadedText = try? NSAttributedString(url: target, options: [:], documentAttributes: nil)
             }
-            if text == nil { fallBackToQuickLook(); break }
+            guard let loadedText else {
+                commitTarget(target, kind: .quickLook)
+                info = sizeText
+                configureLiveView()
+                break
+            }
+            commitTarget(target, kind: .richText)
+            info = sizeText
+            text = loadedText
             configureLiveView()
         case .quickLook:
+            commitTarget(target, kind: .quickLook)
+            info = sizeText
             configureLiveView()
         }
         if isCurrent(gen) {
             isLoading = false
             if self.kind.usesNSView { requestThumbnail(gen) } // fallback until a live capture exists
         }
-    }
-
-    private func fallBackToQuickLook() {
-        dropLiveView()
-        kind = .quickLook
-        configureLiveView()
     }
 
     // MARK: Live view
@@ -289,10 +400,55 @@ final class PreviewState {
         viewRevision &+= 1
     }
 
+    private func attachMediaObservers(to player: AVPlayer, item: AVPlayerItem) {
+        let interval = CMTime(seconds: 0.1, preferredTimescale: 600)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let s = CMTimeGetSeconds(time)
+                if s.isFinite { self.currentTime = max(0, s) }
+                if self.duration == 0, let d = self.player?.currentItem?.duration {
+                    let secs = CMTimeGetSeconds(d)
+                    if secs.isFinite, secs > 0 { self.duration = secs }
+                }
+            }
+        }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isPlaying = false
+                if self.duration > 0 { self.currentTime = self.duration }
+            }
+        }
+        statusObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
+            let playing = p.timeControlStatus != .paused
+            Task { @MainActor [weak self] in
+                self?.isPlaying = playing
+            }
+        }
+    }
+
+    private func clearMediaObservers() {
+        if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        statusObserver?.invalidate()
+        statusObserver = nil
+    }
+
     private func dropLiveView() {
+        clearMediaObservers()
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
+        isPlaying = false
+        currentTime = 0
+        duration = 0
+        isMuted = false
+        hasVideo = true
         if let ql = liveView as? QLPreviewView { ql.close() }
         if let pv = liveView as? AVPlayerView { pv.player = nil }
         if let pdf = liveView as? PDFView { pdf.document = nil }
@@ -314,8 +470,8 @@ final class PreviewState {
 
     private static func makePlayerView() -> AVPlayerView {
         let v = AVPlayerView()
-        v.controlsStyle = .inline
-        v.showsFullScreenToggleButton = true
+        v.controlsStyle = .none
+        v.showsFullScreenToggleButton = false
         return v
     }
 

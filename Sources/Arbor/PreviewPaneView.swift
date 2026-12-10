@@ -70,11 +70,38 @@ struct PreviewPaneView: View {
                 placeholder
             }
         } else if model.showsLive(preview) {
-            ZStack {
-                PreviewHost(preview: preview, revision: preview.viewRevision) {
-                    model.activatePreview(preview.id)
+            if preview.kind == .media {
+                VStack(spacing: 0) {
+                    ZStack {
+                        if preview.hasVideo {
+                            PreviewHost(
+                                preview: preview,
+                                revision: preview.viewRevision,
+                                onClick: { model.activatePreview(preview.id) },
+                                onPrimaryClick: { preview.togglePlayback() }
+                            )
+                        } else {
+                            placeholder
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    model.activatePreview(preview.id)
+                                    preview.togglePlayback()
+                                }
+                        }
+                        if preview.isLoading { ProgressView().controlSize(.small) }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Divider()
+                    MediaControlsBar(preview: preview)
                 }
-                if preview.isLoading && preview.kind != .quickLook { ProgressView().controlSize(.small) }
+            } else {
+                ZStack {
+                    PreviewHost(preview: preview, revision: preview.viewRevision) {
+                        model.activatePreview(preview.id)
+                    }
+                    if preview.isLoading && preview.kind != .quickLook { ProgressView().controlSize(.small) }
+                }
             }
         } else if let snap = preview.snapshot {
             Image(nsImage: snap)
@@ -99,25 +126,33 @@ private struct PreviewHost: NSViewRepresentable {
     /// Changes when the live view is replaced, to trigger `updateNSView`.
     let revision: Int
     let onClick: @MainActor () -> Void
+    var onPrimaryClick: (@MainActor () -> Void)? = nil
 
     func makeNSView(context: Context) -> Container {
         let c = Container()
         c.onClick = onClick
-        let click = NSClickGestureRecognizer(target: c, action: #selector(Container.clicked))
-        click.delaysPrimaryMouseButtonEvents = false
-        click.buttonMask = 0x3 // left and right
-        c.addGestureRecognizer(click)
+        c.onPrimaryClick = onPrimaryClick
+        let primary = NSClickGestureRecognizer(target: c, action: #selector(Container.primaryClicked))
+        primary.delaysPrimaryMouseButtonEvents = false
+        primary.buttonMask = 0x1 // left
+        c.addGestureRecognizer(primary)
+        let secondary = NSClickGestureRecognizer(target: c, action: #selector(Container.secondaryClicked))
+        secondary.delaysSecondaryMouseButtonEvents = false
+        secondary.buttonMask = 0x2 // right
+        c.addGestureRecognizer(secondary)
         c.adopt(preview.liveView)
         return c
     }
 
     func updateNSView(_ c: Container, context: Context) {
         c.onClick = onClick
+        c.onPrimaryClick = onPrimaryClick
         c.adopt(preview.liveView)
     }
 
     final class Container: NSView {
         var onClick: (@MainActor () -> Void)?
+        var onPrimaryClick: (@MainActor () -> Void)?
 
         func adopt(_ view: NSView?) {
             for sub in subviews where sub !== view { sub.removeFromSuperview() }
@@ -128,7 +163,12 @@ private struct PreviewHost: NSViewRepresentable {
             addSubview(view)
         }
 
-        @objc func clicked() { onClick?() }
+        @objc func primaryClicked() {
+            onClick?()
+            onPrimaryClick?()
+        }
+
+        @objc func secondaryClicked() { onClick?() }
 
         /// Size changes (pane resize, settings) re-wrap text here, during layout,
         /// so NSTextView never has to resize itself while drawing.
@@ -161,5 +201,72 @@ struct PreviewMenu: View {
         Button("Reload Preview") { preview.reload() }
         if model.isResized(preview.id) { Button("Reset Size") { model.resetSize(preview.id) } }
         Button("Close Preview") { model.close(preview.id) }
+    }
+}
+
+/// Persistent transport bar for audio/video previews. Rendered in SwiftUI below the
+/// video surface so controls never auto-hide when hovered inside a transformed canvas.
+private struct MediaControlsBar: View {
+    let preview: PreviewState
+    @ViewState private var scrubbing: Double?
+
+    private var displayedTime: Double { scrubbing ?? preview.currentTime }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { preview.togglePlayback() } label: {
+                Image(systemName: preview.isPlaying ? "pause.fill" : "play.fill")
+            }
+            .buttonStyle(.paneHeader)
+            .focusable(false)
+            .help(preview.isPlaying ? "Pause (Space)" : "Play (Space)")
+
+            Text(Self.formatTime(displayedTime))
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 36, alignment: .trailing)
+
+            Slider(
+                value: Binding(
+                    get: { displayedTime },
+                    set: { value in
+                        scrubbing = value
+                        preview.seek(to: value)
+                    }
+                ),
+                in: 0...max(preview.duration, 0.01),
+                onEditingChanged: { editing in
+                    if !editing { scrubbing = nil }
+                }
+            )
+            .controlSize(.small)
+            .disabled(preview.duration <= 0)
+
+            Text(Self.formatTime(preview.duration))
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 36, alignment: .leading)
+
+            Button { preview.toggleMute() } label: {
+                Image(systemName: preview.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            }
+            .buttonStyle(.paneHeader)
+            .focusable(false)
+            .help(preview.isMuted ? "Unmute" : "Mute")
+        }
+        .padding(.horizontal, 10)
+        .frame(height: Metrics.mediaControlsHeight)
+    }
+
+    private static func formatTime(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        let total = Int(seconds.rounded(.down))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%d:%02d", m, s)
     }
 }

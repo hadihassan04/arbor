@@ -14,6 +14,9 @@ extension PaneView {
             columnButton(.size)
             columnButton(.dateModified, title: "Date")
                 .help("Sort by date modified")
+            if pane.sort.key == .dateCreated || pane.sort.key == .kind {
+                columnButton(pane.sort.key)
+            }
             Spacer(minLength: 0)
         }
         .font(.caption)

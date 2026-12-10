@@ -32,6 +32,12 @@ struct ItemMenu: View {
             Button("Paste Into “\(item.name)”") { FileClipboard.paste(into: item.url) }
         }
         Divider()
+        Button("New Folder with Selection (\(targets.count) \(targets.count == 1 ? "Item" : "Items"))") {
+            if let folder = FileOps.newFolderWithSelection(targets, in: pane.url) {
+                pane.reloadAndRename(folder)
+            }
+        }
+        Divider()
         Button("Rename") { startRename() }
         Button("Duplicate") { FileOps.duplicate(targets) }
         Button("Make Alias") { FileOps.makeAlias(targets) }
@@ -55,9 +61,12 @@ struct PaneMenu: View {
     let pane: PaneState
 
     var body: some View {
-        Button("New Folder") { if FileOps.newFolder(in: pane.url) != nil { pane.reload() } }
+        Button("New Folder") {
+            if let folder = FileOps.newFolder(in: pane.url) { pane.reloadAndRename(folder) }
+        }
         Button(FileClipboard.isCut ? "Move Items Here" : "Paste") { FileClipboard.paste(into: pane.url) }
             .disabled(!FileClipboard.canPaste)
+        Menu("Sort By") { SortMenuItems(pane: pane) }
         Button("Refresh") { pane.reload() }
         Divider()
         FavoriteToggle(url: pane.url)
@@ -112,13 +121,46 @@ struct ViewModeMenuItems: View {
     }
 }
 
+/// Sort options for a folder pane: key, direction, and folders-first toggle.
+struct SortMenuItems: View {
+    @Bindable var pane: PaneState
+
+    var body: some View {
+        ForEach(SortKey.allCases, id: \.self) { key in
+            Toggle(key.title, isOn: Binding(
+                get: { pane.sort.key == key },
+                set: { _ in pane.sort.toggle(key) }
+            ))
+        }
+        Divider()
+        Toggle("Ascending", isOn: Binding(
+            get: { pane.sort.ascending },
+            set: { if $0 { pane.sort.ascending = true } }
+        ))
+        Toggle("Descending", isOn: Binding(
+            get: { !pane.sort.ascending },
+            set: { if $0 { pane.sort.ascending = false } }
+        ))
+        Divider()
+        Toggle("Keep Folders on Top", isOn: $pane.sort.foldersFirst)
+    }
+}
+
 /// Menu-bar commands. They act on the focused window's canvas.
 struct ArborCommands: Commands {
     @FocusedValue(\.canvasModel) private var model
     @FocusedValue(\.canvasSize) private var size
 
     var body: some Commands {
-        CommandGroup(before: .toolbar) { ViewModeMenuItems() }
+        CommandGroup(before: .toolbar) {
+            ViewModeMenuItems()
+            if let pane = model?.active {
+                Menu("Sort By") { SortMenuItems(pane: pane) }
+            } else {
+                Menu("Sort By") {}.disabled(true)
+            }
+            Divider()
+        }
         CommandGroup(after: .newItem) {
             Button("Open") {
                 if let m = model, let p = m.active { KeyboardActions.openSelection(in: p, model: m) }
@@ -127,10 +169,19 @@ struct ArborCommands: Commands {
             .disabled(model?.active?.selection.isEmpty ?? true)
 
             Button("New Folder") {
-                if let p = model?.active, FileOps.newFolder(in: p.url) != nil { p.reload() }
+                if let p = model?.active, let folder = FileOps.newFolder(in: p.url) { p.reloadAndRename(folder) }
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(model?.active == nil)
+
+            Button("New Folder with Selection") {
+                if let p = model?.active,
+                   let folder = FileOps.newFolderWithSelection(p.selectedItems.map(\.url), in: p.url) {
+                    p.reloadAndRename(folder)
+                }
+            }
+            .keyboardShortcut("n", modifiers: [.control, .command])
+            .disabled(model?.active?.selection.isEmpty ?? true)
 
             Button("Close Pane") { if let id = model?.activePane { model?.close(id) } }
                 .keyboardShortcut("w", modifiers: [.command, .option])

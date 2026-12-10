@@ -63,6 +63,8 @@ final class PaneState {
 
     /// When set, selects the first item as soon as the folder finishes loading.
     @ObservationIgnored var selectFirstOnLoad = false
+    /// When set, selects and begins inline rename on this URL as soon as it appears.
+    @ObservationIgnored private var pendingRename: URL?
     /// Numbers async sorts so an older sort can't overwrite a newer one.
     @ObservationIgnored private var sortGeneration = 0
 
@@ -94,6 +96,7 @@ final class PaneState {
         renaming = nil
         scrollY = 0
         selectFirstOnLoad = false
+        pendingRename = nil
         sizeJob.cancel()
         folderSizes = [:]
         reload()
@@ -121,6 +124,12 @@ final class PaneState {
     @ObservationIgnored private var appliedLoad = 0
 
     func reload() { load(showsProgress: true) }
+
+    /// Reloads the folder and, once `url` appears, selects it and starts inline rename.
+    func reloadAndRename(_ url: URL) {
+        pendingRename = url
+        reload()
+    }
 
     /// Lists the folder again. The watcher's reloads don't set `isLoading`: the current
     /// listing stays correct until the new one arrives, and flipping the flag on every
@@ -163,6 +172,14 @@ final class PaneState {
         if error != newError { error = newError }
         if isLatest, isLoading { isLoading = false }
         if changed { recompute(); refreshFolderSizes() }
+        if isLatest, let target = pendingRename {
+            if visibleIndex[target] != nil {
+                beginPendingRename(target)
+            } else if items.contains(where: { $0.url == target }) {
+                // Present on disk but hidden by an active filter; don't linger.
+                pendingRename = nil
+            }
+        }
     }
 
     func index(of url: URL) -> Int? {
@@ -205,10 +222,20 @@ final class PaneState {
             let kept = selection.filter { index[$0] != nil }
             if kept.count != selection.count { selection = kept }
         }
-        if selectFirstOnLoad, !sorted.isEmpty {
+        if let target = pendingRename, index[target] != nil {
+            beginPendingRename(target)
+        } else if selectFirstOnLoad, !sorted.isEmpty {
             selectFirstOnLoad = false
             if selection.isEmpty { selectFirst() }
         }
+    }
+
+    private func beginPendingRename(_ url: URL) {
+        pendingRename = nil
+        selection = [url]
+        anchor = url
+        cursor = url
+        renaming = url
     }
 
     // MARK: Selection

@@ -30,6 +30,38 @@ enum FileOps {
         return perform { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false) } ? url : nil
     }
 
+    /// Creates "New Folder With Items" in `folder` and moves `urls` into it (Finder-style).
+    /// Returns the new folder's URL if at least one item was moved.
+    @discardableResult
+    static func newFolderWithSelection(_ urls: [URL], in folder: URL) -> URL? {
+        guard !urls.isEmpty else { return nil }
+        let fm = FileManager.default
+        let destFolder = FileNaming.uniqueURL(in: folder, base: "New Folder With Items", ext: "", first: 1) { base, n in
+            n == 1 ? base : "\(base) \(n)"
+        }
+        guard perform({ try fm.createDirectory(at: destFolder, withIntermediateDirectories: false) }) else {
+            return nil
+        }
+        var moved = 0
+        var firstError: Error?
+        for url in urls {
+            let target = destFolder.appendingPathComponent(url.lastPathComponent)
+            do {
+                try fm.moveItem(at: url, to: target)
+                moved += 1
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+        if moved == 0 {
+            try? fm.removeItem(at: destFolder)
+            if let firstError { present(firstError) }
+            return nil
+        }
+        if let firstError { present(firstError) }
+        return destFolder
+    }
+
     static func reveal(_ urls: [URL]) {
         NSWorkspace.shared.activateFileViewerSelecting(urls)
     }

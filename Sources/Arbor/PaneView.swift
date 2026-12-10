@@ -460,6 +460,7 @@ extension View {
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(accent.opacity(isActive || dropTargeted ? 1 : 0.55),
                                   lineWidth: dropTargeted ? 4 : isActive ? 2.5 : 1.5)
+                    .allowsHitTesting(false)
             )
             .shadow(color: .black.opacity(isActive ? 0.22 : 0.12), radius: 3, y: 1)
     }
