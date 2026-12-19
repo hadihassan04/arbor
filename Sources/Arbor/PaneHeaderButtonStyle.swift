@@ -13,6 +13,7 @@ private struct PaneHeaderButtonBody: View {
     let configuration: ButtonStyleConfiguration
     @ViewState private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         configuration.label
@@ -23,10 +24,12 @@ private struct PaneHeaderButtonBody: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.primary.opacity(configuration.isPressed ? 0.18 : hovering ? 0.1 : 0))
             )
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.93 : 1.0)
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .opacity(isEnabled ? 1 : 0.4)
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(ArborMotion.micro, value: hovering)
+            .animation(ArborMotion.micro, value: configuration.isPressed)
     }
 }
 

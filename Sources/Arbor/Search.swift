@@ -145,16 +145,21 @@ struct SearchResultsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(header).font(.headline)
+                Text(header)
+                    .font(.headline)
+                    .contentTransition(.numericText())
+                    .animation(ArborMotion.micro, value: results.count)
                 Spacer()
                 if !results.isEmpty {
                     Button("Put All on Canvas") { putAllOnCanvas() }
                         .help("Open each result's folder as a root and select the results")
+                        .transition(.opacity)
                 }
                 Button { model.searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.borderless)
                     .help("Close results")
             }
+            .animation(ArborMotion.micro, value: results.isEmpty)
             .padding(10)
             Divider()
             if results.isEmpty {
@@ -217,6 +222,7 @@ struct SearchResultsView: View {
 
 private struct ResultRow: View {
     let item: FileItem
+    @ViewState private var hovered = false
 
     private static let home = NSHomeDirectory()
 
@@ -242,6 +248,12 @@ private struct ResultRow: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.primary.opacity(hovered ? 0.07 : 0))
+                .padding(.horizontal, 4)
+        )
+        .onHover { h in withAnimation(ArborMotion.micro) { hovered = h } }
     }
 }
 

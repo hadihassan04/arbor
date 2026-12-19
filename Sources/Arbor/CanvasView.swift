@@ -13,6 +13,7 @@ import SwiftUI
 struct CanvasView: View {
     let model: CanvasModel
     @Binding var viewSize: CGSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var dragStart: CGSize?
     @ViewState private var pinchStart: CGFloat?
     @ViewState private var monitor = EventMonitor()
@@ -21,42 +22,66 @@ struct CanvasView: View {
     var body: some View {
         GeometryReader { geo in
             let frames = model.frames
-            ZStack(alignment: .topLeading) {
-                CanvasBackground(
-                    model: model,
-                    frames: frames,
-                    zoom: model.zoom,
-                    offset: model.offset
-                )
-                .contentShape(Rectangle())
-                .gesture(panGesture)
-                .onTapGesture { model.active?.selection = [] }
+            let topInset = geo.safeAreaInsets.top
+            let visualOffset = CGSize(width: model.offset.width, height: model.offset.height + topInset)
+            Color.clear
+                .background(ScreenRectReader(probe: canvasProbe))
+                .overlay(alignment: .topLeading) {
+                    ZStack(alignment: .topLeading) {
+                        CanvasBackground(
+                            model: model,
+                            frames: frames,
+                            zoom: model.zoom,
+                            offset: visualOffset
+                        )
+                        .contentShape(Rectangle())
+                        .gesture(panGesture)
+                        .onTapGesture {
+                            model.active?.selection = []
+                            if TrailManager.shared.isPopoverPresented {
+                                TrailManager.shared.dismissPopover()
+                            }
+                        }
 
-                PaneLayer(model: model, frames: frames, order: model.graph.order)
-                    .equatable()
-                    .scaleEffect(model.zoom, anchor: .topLeading)
-                    .offset(model.offset)
-            }
-            .clipped()
-            .background(ScreenRectReader(probe: canvasProbe))
-            .gesture(magnifyGesture)
-            .onAppear {
-                viewSize = geo.size
-                monitor.install(model: model, probe: canvasProbe)
-            }
-            .onChange(of: geo.size) { _, s in viewSize = s }
-            .onDisappear { monitor.remove() }
-            .onChange(of: model.activePane) { _, id in
-                if let id { withAnimation(.smooth) { model.reveal(id, in: geo.size) } }
-            }
-            .onChange(of: model.revealRequest) { _, id in
-                guard let id else { return }
-                model.revealRequest = nil
-                // Wait one layout pass so the new pane has a frame.
-                DispatchQueue.main.async { withAnimation(.smooth) { model.reveal(id, in: geo.size) } }
-            }
+                        PaneLayer(
+                            model: model,
+                            frames: frames,
+                            order: model.graph.order,
+                            reduceMotion: reduceMotion
+                        )
+                        .equatable()
+                        .scaleEffect(model.zoom, anchor: .topLeading)
+                        .offset(visualOffset)
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height + topInset, alignment: .topLeading)
+                    .clipped()
+                    .offset(y: -topInset)
+                }
+                .gesture(magnifyGesture)
+                .onAppear {
+                    viewSize = geo.size
+                    monitor.install(model: model, probe: canvasProbe)
+                }
+                .onChange(of: geo.size) { _, s in viewSize = s }
+                .onDisappear { monitor.remove() }
+                .onChange(of: model.activePane) { _, id in
+                    if let id {
+                        withAnimation(ArborMotion.resolve(ArborMotion.camera, reduceMotion: reduceMotion, allowFade: false)) {
+                            model.reveal(id, in: geo.size)
+                        }
+                    }
+                }
+                .onChange(of: model.revealRequest) { _, id in
+                    guard let id else { return }
+                    model.revealRequest = nil
+                    // Wait one layout pass so the new pane has a frame.
+                    DispatchQueue.main.async {
+                        withAnimation(ArborMotion.resolve(ArborMotion.camera, reduceMotion: reduceMotion, allowFade: false)) {
+                            model.reveal(id, in: geo.size)
+                        }
+                    }
+                }
         }
-        .arborCanvasGround()
     }
 
     private var panGesture: some Gesture {
@@ -87,9 +112,10 @@ struct PaneLayer: View, Equatable {
     let model: CanvasModel
     let frames: [PaneID: CGRect]
     let order: [PaneID]
+    let reduceMotion: Bool
 
     nonisolated static func == (a: PaneLayer, b: PaneLayer) -> Bool {
-        a.model === b.model && a.frames == b.frames && a.order == b.order
+        a.model === b.model && a.frames == b.frames && a.order == b.order && a.reduceMotion == b.reduceMotion
     }
 
     var body: some View {
@@ -105,14 +131,25 @@ struct PaneLayer: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .animation(ArborMotion.resolve(ArborMotion.surface, reduceMotion: reduceMotion), value: order)
     }
 
     private func place(_ node: some View, id: PaneID, frame f: CGRect) -> some View {
-        node
+        let transition: AnyTransition = reduceMotion
+            ? .opacity
+            : .asymmetric(
+                insertion: .scale(scale: 0.96, anchor: .leading).combined(with: .opacity),
+                removal: .scale(scale: 0.97, anchor: .leading).combined(with: .opacity)
+            )
+        let frameAnimation = model.draggingPane == nil
+            ? ArborMotion.resolve(.smooth(duration: 0.24), reduceMotion: reduceMotion, allowFade: false)
+            : nil
+        return node
             .frame(width: f.width, height: f.height)
             .paneResizeHandles(model: model, id: id)
+            .transition(transition)
             .offset(x: f.minX, y: f.minY)
-            .animation(model.draggingPane == nil ? .smooth(duration: 0.25) : nil, value: f)
+            .animation(frameAnimation, value: f)
             .zIndex(id == model.activePane ? 1 : 0)
     }
 }
@@ -173,16 +210,20 @@ extension NSColor {
     }
 }
 
-/// Caches the small dot tile images by (spacing, radius, colorScheme), rounded to avoid churn.
+/// Caches the small dot tile images by (spacing, radius, colorScheme, subtle), rounded to avoid churn.
 @MainActor
 enum DotTile {
     private static var cache: [Int: Image] = [:]
 
-    static func image(spacing: CGFloat, radius: CGFloat, isDark: Bool) -> Image {
-        let key = (Int((spacing * 4).rounded()) << 9) | (Int((radius * 10).rounded()) << 1) | (isDark ? 1 : 0)
+    static func image(spacing: CGFloat, radius: CGFloat, isDark: Bool, subtle: Bool = false) -> Image {
+        let key = (Int((spacing * 4).rounded()) << 10)
+            | (Int((radius * 10).rounded()) << 2)
+            | (isDark ? 2 : 0)
+            | (subtle ? 1 : 0)
         if let img = cache[key] { return img }
         let s = max(2, spacing)
-        let dotColor = (isDark ? NSColor.white : NSColor.black).withAlphaComponent(isDark ? 0.19 : 0.17)
+        let alpha: CGFloat = isDark ? (subtle ? 0.14 : 0.19) : 0.17
+        let dotColor = (isDark ? NSColor.white : NSColor.black).withAlphaComponent(alpha)
         let ns = NSImage(size: NSSize(width: s, height: s), flipped: false) { rect in
             dotColor.setFill()
             NSBezierPath(ovalIn: NSRect(x: rect.midX - radius, y: rect.midY - radius,

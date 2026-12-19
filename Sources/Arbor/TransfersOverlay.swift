@@ -6,26 +6,46 @@ import SwiftUI
 ///     CanvasView(...).overlay(alignment: .bottomTrailing) { TransfersOverlay().padding(12) }
 struct TransfersOverlay: View {
     var model: TransferManager = .shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if !model.transfers.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Transfers").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    Spacer()
-                    if model.transfers.contains(where: \.isDone) {
-                        Button("Clear") { model.clearFinished() }
-                            .buttonStyle(.borderless).font(.caption)
+        Group {
+            if !model.transfers.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Transfers").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Spacer()
+                        if model.transfers.contains(where: \.isDone) {
+                            Button("Clear") { model.clearFinished() }
+                                .buttonStyle(.borderless).font(.caption)
+                                .transition(.opacity)
+                        }
+                    }
+                    ForEach(model.transfers) { t in
+                        TransferRow(transfer: t, dismiss: { model.remove(t) })
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
-                ForEach(model.transfers) { t in
-                    TransferRow(transfer: t, dismiss: { model.remove(t) })
-                }
+                .padding(10)
+                .frame(width: 300)
+                .arborFloatingCard(cornerRadius: 10, shadow: 0.15)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .scale(scale: 0.95, anchor: .bottomTrailing)
+                                .combined(with: .opacity)
+                                .combined(with: .offset(y: 6)),
+                            removal: .scale(scale: 0.96, anchor: .bottomTrailing)
+                                .combined(with: .opacity)
+                        )
+                )
             }
-            .padding(10)
-            .frame(width: 300)
-            .arborFloatingCard(cornerRadius: 10, shadow: 0.15)
         }
+        .animation(
+            ArborMotion.resolve(ArborMotion.surface, reduceMotion: reduceMotion),
+            value: model.transfers.map(\.id)
+        )
     }
 }
 
@@ -37,6 +57,7 @@ private struct TransferRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 statusIcon
+                    .contentTransition(.symbolEffect(.replace))
                 Text(transfer.title).font(.caption).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
                 if transfer.isDone {
@@ -49,13 +70,16 @@ private struct TransferRow: View {
             }
             if !transfer.isDone {
                 if let f = transfer.fraction {
-                    ProgressView(value: f).controlSize(.small)
+                    ProgressView(value: f)
+                        .controlSize(.small)
+                        .animation(.easeOut(duration: 0.18), value: f)
                 } else {
                     ProgressView().progressViewStyle(.linear).controlSize(.small)
                 }
             }
             Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2).monospacedDigit()
         }
+        .animation(ArborMotion.micro, value: transfer.isDone)
     }
 
     @ViewBuilder private var statusIcon: some View {

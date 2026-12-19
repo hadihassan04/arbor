@@ -21,7 +21,12 @@ struct PreviewPaneView: View {
                 .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
         }
         .paneCard(accent: model.color(of: preview.id), isActive: isActive)
-        .simultaneousGesture(TapGesture().onEnded { model.activatePreview(preview.id) })
+        .simultaneousGesture(TapGesture().onEnded {
+            model.activatePreview(preview.id)
+            if TrailManager.shared.isPopoverPresented {
+                TrailManager.shared.dismissPopover()
+            }
+        })
         .contextMenu { PreviewMenu(model: model, preview: preview) }
     }
 
@@ -34,6 +39,7 @@ struct PreviewPaneView: View {
                 .help("Close preview")
             Button { model.setPinned(preview.id, !isPinned) } label: {
                 Image(systemName: isPinned ? "pin.fill" : "pin")
+                    .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.paneHeader)
             .help(isPinned ? "Unpin: follow the selection again" : "Pin: keep this preview when the selection changes")
@@ -60,15 +66,22 @@ struct PreviewPaneView: View {
         if let error = preview.error {
             ContentUnavailableView("Can't Preview", systemImage: "eye.slash", description: Text(error))
         } else if preview.kind == .image {
-            if let image = preview.image {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .padding(6)
-            } else {
-                placeholder
+            ZStack {
+                if let image = preview.image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .padding(6)
+                        .id(preview.url)
+                        .transition(.opacity)
+                } else {
+                    placeholder
+                        .transition(.opacity)
+                }
             }
+            .animation(ArborMotion.viewSwitch, value: preview.url)
+            .animation(ArborMotion.viewSwitch, value: preview.image != nil)
         } else if model.showsLive(preview) {
             if preview.kind == .media {
                 VStack(spacing: 0) {
@@ -239,6 +252,7 @@ private struct MediaControlsBar: View {
         HStack(spacing: 8) {
             Button { preview.togglePlayback() } label: {
                 Image(systemName: preview.isPlaying ? "pause.fill" : "play.fill")
+                    .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.paneHeader)
             .focusable(false)
@@ -274,6 +288,7 @@ private struct MediaControlsBar: View {
 
             Button { preview.toggleMute() } label: {
                 Image(systemName: preview.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.paneHeader)
             .focusable(false)

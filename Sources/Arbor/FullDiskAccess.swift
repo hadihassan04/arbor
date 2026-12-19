@@ -63,10 +63,13 @@ struct FullDiskAccessBanner: View {
     @AppStorage(FullDiskAccess.bannerDismissedKey) private var dismissed = false
     @ViewState private var granted = FullDiskAccess.isGranted
     @ViewState private var buttonProbe = ScreenRectProbe()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isVisible: Bool { !granted && !dismissed }
 
     var body: some View {
         Group {
-            if !granted && !dismissed {
+            if isVisible {
                 HStack(spacing: 10) {
                     Image(systemName: "lock.open.laptopcomputer").font(.title2).foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 2) {
@@ -86,8 +89,14 @@ struct FullDiskAccessBanner: View {
                 .padding(12)
                 .frame(maxWidth: 720)
                 .arborFloatingCard(cornerRadius: 12)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .scale(scale: 0.97, anchor: .top).combined(with: .opacity).combined(with: .offset(y: -6))
+                )
             }
         }
+        .animation(ArborMotion.resolve(ArborMotion.surface, reduceMotion: reduceMotion), value: isVisible)
         .onAppActivate { granted = FullDiskAccess.isGranted }
     }
 }

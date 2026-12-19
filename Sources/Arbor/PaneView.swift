@@ -13,22 +13,47 @@ struct PaneView: View {
     @ViewState var dropRow: URL?
     @ViewState private var paneDropTargeted = false
     @AppStorage(AppSettings.Key.showFolderSizeInHeader.rawValue) private var showFolderSize = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var isActive: Bool { model.activePane == pane.id }
+
+    private var viewModeTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.985))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if pane.isFilterVisible { filterField }
-            switch pane.viewMode {
-            case .list: columnHeaders
-            case .icons: iconBar
+            if pane.isFilterVisible {
+                filterField
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
+            ZStack {
+                switch pane.viewMode {
+                case .list:
+                    columnHeaders.transition(.opacity)
+                case .icons:
+                    iconBar.transition(.opacity)
+                }
+            }
+            .animation(ArborMotion.resolve(ArborMotion.viewSwitch, reduceMotion: reduceMotion), value: pane.viewMode)
             Divider()
-            content
+            ZStack {
+                content
+            }
+            .clipped()
+            .animation(ArborMotion.resolve(ArborMotion.viewSwitch, reduceMotion: reduceMotion), value: pane.viewMode)
+            .animation(ArborMotion.resolve(ArborMotion.viewSwitch, reduceMotion: reduceMotion), value: pane.largeListIcons)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .animation(ArborMotion.resolve(ArborMotion.viewSwitch, reduceMotion: reduceMotion), value: pane.isFilterVisible)
         .paneCard(accent: model.color(of: pane.id), isActive: isActive, dropTargeted: paneDropTargeted)
-        .simultaneousGesture(TapGesture().onEnded { model.activePane = pane.id })
+        .simultaneousGesture(TapGesture().onEnded {
+            model.activePane = pane.id
+            if TrailManager.shared.isPopoverPresented {
+                TrailManager.shared.dismissPopover()
+            }
+        })
         .contextMenu { PaneMenu(model: model, pane: pane) }
         .onDrop(of: [.fileURL], delegate: FileDropDelegate(destination: pane.url) { paneDropTargeted = $0 })
         .onChange(of: pane.selection) {
@@ -63,6 +88,7 @@ struct PaneView: View {
             Button { pane.isFilterVisible.toggle(); if !pane.isFilterVisible { pane.filterText = "" } } label: {
                 Image(systemName: "magnifyingglass")
                     .symbolVariant(pane.filterText.isEmpty ? .none : .circle.fill)
+                    .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.paneHeader).focusable(false)
             .help("Search this folder")
@@ -75,8 +101,11 @@ struct PaneView: View {
             if !pane.filterText.isEmpty {
                 Text("\(pane.visibleItems.count) of \(pane.items.count)")
                     .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+                    .transition(.opacity)
             }
         }
+        .animation(ArborMotion.micro, value: pane.filterText.isEmpty)
         .padding(.horizontal, 10)
         .frame(height: Metrics.headerHeight)
         .paneDragHandle(model: model, id: pane.id)
@@ -109,9 +138,13 @@ struct PaneView: View {
             HStack(spacing: 2) {
                 Text(title ?? key.title).lineLimit(1)
                 if pane.sort.key == key {
-                    Image(systemName: pane.sort.ascending ? "chevron.up" : "chevron.down").font(.caption2)
+                    Image(systemName: pane.sort.ascending ? "chevron.up" : "chevron.down")
+                        .font(.caption2)
+                        .contentTransition(.symbolEffect(.replace))
+                        .transition(.opacity)
                 }
             }
+            .animation(ArborMotion.micro, value: pane.sort)
         }
         .buttonStyle(.plain)
         .focusable(false)
@@ -123,14 +156,18 @@ struct PaneView: View {
         if let error = pane.error {
             ContentUnavailableView("Can't Open Folder", systemImage: "lock", description: Text(error))
                 .font(.caption)
+                .transition(.opacity)
         } else if pane.visibleItems.isEmpty && !pane.isLoading {
             Text(pane.filterText.isEmpty ? "Empty folder" : "Nothing matches the filter")
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
         } else if pane.viewMode == .icons {
             iconGrid
+                .transition(viewModeTransition)
         } else {
             rows
+                .transition(viewModeTransition)
         }
     }
 
@@ -479,14 +516,16 @@ struct ItemInteractions: ViewModifier {
 extension View {
     /// Rounded card behind a folder or preview pane, outlined in its branch colour.
     func paneCard(accent: Color, isActive: Bool, dropTargeted: Bool = false) -> some View {
-        background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(accent.opacity(isActive || dropTargeted ? 1 : 0.55),
                                   lineWidth: dropTargeted ? 4 : isActive ? 2.5 : 1.5)
                     .allowsHitTesting(false)
             )
-            .shadow(color: .black.opacity(isActive ? 0.22 : 0.12), radius: 3, y: 1)
+            .shadow(color: .black.opacity(isActive ? 0.26 : 0.14), radius: isActive ? 6 : 3, y: isActive ? 2 : 1)
+            .animation(ArborMotion.micro, value: isActive)
+            .animation(ArborMotion.micro, value: dropTargeted)
     }
 }
 
