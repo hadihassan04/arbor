@@ -13,6 +13,10 @@ enum TransferKind: Sendable {
     var verb: String { self == .copy ? "Copying" : "Moving" }
 }
 
+enum TransferRecordMode: Sendable {
+    case standard, duplicate, none
+}
+
 /// One source → destination pair. `replace` means the existing item at
 /// `destination` is moved to the Trash first (the user chose "Replace").
 struct TransferJob: Sendable {
@@ -89,7 +93,8 @@ final class TransferManager {
 
     /// Runs copy/move jobs off the main thread with progress. Conflicts must already be resolved.
     @discardableResult
-    func run(_ jobs: [TransferJob], kind: TransferKind, title: String? = nil) -> Transfer? {
+    func run(_ jobs: [TransferJob], kind: TransferKind, title: String? = nil,
+             recordAs: TransferRecordMode = .standard) -> Transfer? {
         guard !jobs.isEmpty else { return nil }
         let name = jobs.count == 1 ? "“\(jobs[0].source.lastPathComponent)”" : "\(jobs.count) items"
         let dest = jobs[0].destination.deletingLastPathComponent().lastPathComponent
@@ -98,10 +103,11 @@ final class TransferManager {
         let flag = t.cancelFlag
         Task.detached(priority: .userInitiated) {
             let sink = ProgressSink { p in Task { @MainActor in t.progress = p } }
-            let errors = FileTransferEngine.execute(jobs, kind: kind, flag: flag, sink: sink)
+            let result = FileTransferEngine.execute(jobs, kind: kind, flag: flag, sink: sink)
             await MainActor.run {
                 t.progress = sink.last
-                self.complete(t, errors: errors)
+                let recorded = self.recordTransfer(result.succeeded, kind: kind, mode: recordAs)
+                self.complete(t, errors: result.errors, handedOffToTrail: recorded && result.errors.isEmpty && !t.cancelFlag.isCancelled)
             }
         }
         return t
@@ -109,19 +115,39 @@ final class TransferManager {
 
     /// Runs arbitrary background work (e.g. compressing) as an indeterminate transfer.
     @discardableResult
-    func runTask(title: String, work: @escaping @Sendable (CancelFlag) throws -> Void) -> Transfer {
+    func runTask(title: String, onSuccess: (@MainActor () -> Void)? = nil,
+                 work: @escaping @Sendable (CancelFlag) throws -> Void) -> Transfer {
         let t = Transfer(title: title, totalItems: 1, measurable: false)
         transfers.append(t)
         let flag = t.cancelFlag
         Task.detached(priority: .userInitiated) {
             var errors: [String] = []
             do { try work(flag) } catch { errors.append(error.localizedDescription) }
-            await MainActor.run { self.complete(t, errors: errors) }
+            await MainActor.run {
+                let succeeded = errors.isEmpty && !t.cancelFlag.isCancelled
+                if succeeded { onSuccess?() }
+                self.complete(t, errors: errors, handedOffToTrail: succeeded && onSuccess != nil)
+            }
         }
         return t
     }
 
-    private func complete(_ t: Transfer, errors: [String]) {
+    private func recordTransfer(_ succeeded: [FileMove], kind: TransferKind, mode: TransferRecordMode) -> Bool {
+        guard !succeeded.isEmpty, mode != .none else { return false }
+        switch (kind, mode) {
+        case (.move, _):
+            TrailManager.shared.record(.move(succeeded))
+        case (.copy, .duplicate):
+            TrailManager.shared.record(.duplicate(sources: succeeded.map(\.source), destinations: succeeded.map(\.destination)))
+        case (.copy, .standard):
+            TrailManager.shared.record(.copy(sources: succeeded.map(\.source), destinations: succeeded.map(\.destination)))
+        case (_, .none):
+            return false
+        }
+        return true
+    }
+
+    private func complete(_ t: Transfer, errors: [String], handedOffToTrail: Bool = false) {
         t.finishedAt = Date()
         if t.cancelFlag.isCancelled {
             t.status = .cancelled
@@ -129,6 +155,10 @@ final class TransferManager {
             t.status = .failed(errors.count == 1 ? first : "\(first) (+\(errors.count - 1) more)")
         } else {
             t.status = .finished
+        }
+        if handedOffToTrail, t.status == .finished {
+            remove(t)
+            return
         }
         // Successful operations fade out on their own; failures stay until dismissed.
         if t.status == .finished || t.status == .cancelled {
@@ -177,27 +207,36 @@ enum TransferError: LocalizedError {
 
 /// Copying and moving, run on a background thread.
 enum FileTransferEngine {
-    /// Returns user-facing error messages (empty on success).
-    static func execute(_ jobs: [TransferJob], kind: TransferKind, flag: CancelFlag, sink: ProgressSink) -> [String] {
-        let fm = FileManager.default
+    struct Result: Sendable {
+        var succeeded: [FileMove] = []
         var errors: [String] = []
+    }
+
+    /// Returns succeeded moves/copies and user-facing error messages (empty on success).
+    static func execute(_ jobs: [TransferJob], kind: TransferKind, flag: CancelFlag, sink: ProgressSink) -> Result {
+        let fm = FileManager.default
+        var result = Result()
         var progress = TransferProgress()
         var copyJobs: [TransferJob] = []
 
-        func makeRoom(_ job: TransferJob) throws {
+        func makeRoom(_ job: TransferJob) throws -> URL? {
             if job.replace, exists(job.destination) {
-                try fm.trashItem(at: job.destination, resultingItemURL: nil)
+                var trashed: NSURL?
+                try fm.trashItem(at: job.destination, resultingItemURL: &trashed)
+                return trashed as URL?
             }
+            return nil
         }
 
         // Moves on the same volume are renames: instant, no byte progress needed.
         for job in jobs {
             if kind == .move, sameVolume(job.source, job.destination.deletingLastPathComponent()) {
                 do {
-                    try makeRoom(job)
+                    let replaced = try makeRoom(job)
                     try fm.moveItem(at: job.source, to: job.destination)
+                    result.succeeded.append(FileMove(source: job.source, destination: job.destination, replacedTrashURL: replaced))
                 } catch {
-                    errors.append(error.localizedDescription)
+                    result.errors.append(error.localizedDescription)
                 }
                 progress.doneItems += 1
                 sink.report(progress)
@@ -205,7 +244,7 @@ enum FileTransferEngine {
                 copyJobs.append(job)
             }
         }
-        guard !copyJobs.isEmpty else { sink.report(progress, force: true); return errors }
+        guard !copyJobs.isEmpty else { sink.report(progress, force: true); return result }
 
         let sizes = copyJobs.map { size(of: $0.source, flag: flag) }
         progress.totalBytes = sizes.reduce(0, +)
@@ -216,7 +255,7 @@ enum FileTransferEngine {
             if flag.isCancelled { break }
             progress.currentName = job.source.lastPathComponent
             do {
-                try makeRoom(job)
+                let replaced = try makeRoom(job)
                 try copy(job.source, to: job.destination, flag: flag) { copiedInJob in
                     progress.doneBytes = base + min(copiedInJob, jobSize)
                     sink.report(progress)
@@ -224,12 +263,15 @@ enum FileTransferEngine {
                 if kind == .move, !flag.isCancelled {
                     try fm.removeItem(at: job.source)
                 }
+                if !flag.isCancelled {
+                    result.succeeded.append(FileMove(source: job.source, destination: job.destination, replacedTrashURL: replaced))
+                }
             } catch {
                 if flag.isCancelled {
                     try? fm.removeItem(at: job.destination) // drop the partial copy
                     break
                 }
-                errors.append(error.localizedDescription)
+                result.errors.append(error.localizedDescription)
             }
             base += jobSize
             progress.doneBytes = base
@@ -237,7 +279,7 @@ enum FileTransferEngine {
             sink.report(progress)
         }
         sink.report(progress, force: true)
-        return errors
+        return result
     }
 
     /// Recursive copy via `copyfile(3)`: clones on APFS, keeps metadata/xattrs,
@@ -379,7 +421,7 @@ enum Transfers {
             guard isValid(src, into: folder) else { continue }
             let kind = operation(for: src, into: folder, modifiers: modifiers)
             // Moving into the folder it's already in does nothing (Finder ignores it).
-            if kind == .move, src.deletingLastPathComponent() == folder { continue }
+            if kind == .move, src.deletingLastPathComponent().standardizedFileURL.path == folder.path { continue }
             plan.append((src, kind))
         }
         guard let resolved = resolveConflicts(plan.map { ($0.0, folder.appendingPathComponent($0.0.lastPathComponent), $0.1) })
@@ -432,7 +474,7 @@ enum Transfers {
                 case .skip: continue
                 case .replace:
                     // Replacing an item with itself would destroy it.
-                    if item.source.standardizedFileURL == item.destination.standardizedFileURL { continue }
+                    if item.source.standardizedFileURL.path == item.destination.standardizedFileURL.path { continue }
                     job.replace = true
                 case .keepBoth:
                     job = TransferJob(source: item.source, destination: FileNaming.keepBothURL(for: item.destination, taken: taken))

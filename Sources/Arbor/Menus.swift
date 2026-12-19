@@ -189,6 +189,9 @@ struct ArborCommands: Commands {
                 .keyboardShortcut("w", modifiers: [.command, .option])
                 .disabled(model?.activePane == nil)
         }
+        CommandGroup(after: .undoRedo) {
+            TrailUndoMenuItems()
+        }
         CommandGroup(after: .pasteboard) {
             Button("Move to Trash") {
                 if let p = model?.active { FileOps.trash(p.selectedItems.map(\.url)) { p.reload() } }
@@ -197,13 +200,13 @@ struct ArborCommands: Commands {
             .disabled(model?.active?.selection.isEmpty ?? true)
         }
         CommandMenu("Canvas") {
-            Button("Zoom In") { model?.zoomIn() }.keyboardShortcut("+", modifiers: .command)
-            Button("Zoom Out") { model?.zoomOut() }.keyboardShortcut("-", modifiers: .command)
-            Button("Actual Size") { model?.resetZoom() }.keyboardShortcut("0", modifiers: .command)
-            Button("Fit to Window") { if let size { model?.fitToWindow(size) } }
+            Button("Zoom In") { withAnimation(ArborMotion.camera) { model?.zoomIn() } }.keyboardShortcut("+", modifiers: .command)
+            Button("Zoom Out") { withAnimation(ArborMotion.camera) { model?.zoomOut() } }.keyboardShortcut("-", modifiers: .command)
+            Button("Actual Size") { withAnimation(ArborMotion.camera) { model?.resetZoom() } }.keyboardShortcut("0", modifiers: .command)
+            Button("Fit to Window") { if let size { withAnimation(ArborMotion.camera) { model?.fitToWindow(size) } } }
                 .keyboardShortcut("9", modifiers: .command)
             Button("Arrange Automatically") {
-                if let size { withAnimation(.smooth) { model?.arrangeAutomatically(in: size) } }
+                if let size { withAnimation(ArborMotion.camera) { model?.arrangeAutomatically(in: size) } }
             }
             .keyboardShortcut("l", modifiers: [.command, .option])
             .disabled(model?.isManuallyArranged != true)
@@ -219,8 +222,24 @@ struct ArborCommands: Commands {
             Button("Refresh") { model?.active?.reload() }.keyboardShortcut("r", modifiers: .command)
             Button("Enclosing Folder") { if let id = model?.activePane { model?.goUp(id) } }
                 .keyboardShortcut(.upArrow, modifiers: .command)
+            Button("Show Trail") { TrailManager.shared.togglePopover() }
+                .keyboardShortcut("y", modifiers: [.command, .shift])
             Divider()
             Button("Close All Panes") { model?.closeAll() }
         }
+    }
+}
+
+/// Undo/Redo file operation items in the Edit menu (does not hijack ⌘Z while typing in text fields).
+private struct TrailUndoMenuItems: View {
+    var trail: TrailManager = .shared
+
+    var body: some View {
+        let undoTitle = trail.latestUndoable.map { "Undo \($0.kind.label)" } ?? "Undo File Operation"
+        let redoTitle = trail.latestRedoable.map { "Redo \($0.kind.label)" } ?? "Redo File Operation"
+        Button(undoTitle) { trail.undoLatest() }
+            .disabled(trail.latestUndoable == nil || trail.busyEntryID != nil)
+        Button(redoTitle) { trail.redoLatest() }
+            .disabled(trail.latestRedoable == nil || trail.busyEntryID != nil)
     }
 }

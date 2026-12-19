@@ -94,8 +94,11 @@ struct FileDropDelegate: DropDelegate {
         let dest = destination
         let urls = sources
         if !urls.isEmpty {
-            // Let the drag session finish before any conflict alert appears.
-            DispatchQueue.main.async { Transfers.drop(urls, into: dest, modifiers: modifiers) }
+            // Wait until NSCoreDragReceiveMessageProc and its CA transaction unwind,
+            // otherwise AppKit suppresses any conflict NSAlert.runModal().
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                Transfers.drop(urls, into: dest, modifiers: modifiers)
+            }
             return true
         }
         // Fallback: load URLs from the item providers.

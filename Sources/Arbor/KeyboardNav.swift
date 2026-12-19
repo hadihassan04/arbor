@@ -23,9 +23,19 @@ extension PaneWindowController {
         }
         guard event.window === window, window.attachedSheet == nil,
               panesHaveKeyFocus(in: window) else { return false }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if let key = event.charactersIgnoringModifiers?.lowercased(), key == "z" {
+            if mods == [.command], TrailManager.shared.latestUndoable != nil {
+                TrailManager.shared.undoLatest()
+                return true
+            }
+            if mods == [.command, .shift], TrailManager.shared.latestRedoable != nil {
+                TrailManager.shared.redoLatest()
+                return true
+            }
+        }
         if let preview = model.activePreview { return handlePreviewPaneKey(event, preview: preview, model: model) }
         guard let pane = model.active else { return false }
-        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let shift = mods.contains(.shift)
         let command = mods.contains(.command)
         let plain = mods.subtracting(.shift).isEmpty
@@ -74,6 +84,8 @@ extension PaneWindowController {
         case KeyCode.escape where mods.isEmpty:
             if QuickLook.isVisible {
                 QuickLook.toggle()
+            } else if TrailManager.shared.isPopoverPresented {
+                TrailManager.shared.dismissPopover()
             } else if !pane.filterText.isEmpty || pane.isFilterVisible {
                 pane.filterText = ""
                 pane.isFilterVisible = false
@@ -108,6 +120,7 @@ extension PaneWindowController {
         switch event.keyCode {
         case KeyCode.escape where mods.isEmpty:
             if QuickLook.isVisible { QuickLook.toggle(); return true }
+            if TrailManager.shared.isPopoverPresented { TrailManager.shared.dismissPopover(); return true }
             model.close(preview.id)
             if let parent { model.activePane = parent }
         case KeyCode.space where mods.isEmpty:

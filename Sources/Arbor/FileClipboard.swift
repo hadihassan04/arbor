@@ -62,7 +62,7 @@ enum FileClipboard {
         var taken = Set<String>()
         for src in sources.map(\.standardizedFileURL) {
             guard Transfers.isValid(src, into: folder) else { continue }
-            let sameFolder = src.deletingLastPathComponent() == folder
+            let sameFolder = src.deletingLastPathComponent().standardizedFileURL.path == folder.path
             if move {
                 if !sameFolder { plan.append((src, folder.appendingPathComponent(src.lastPathComponent), .move)) }
             } else if sameFolder {

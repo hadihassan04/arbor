@@ -34,20 +34,29 @@ extension FileOps {
             return TransferJob(source: url, destination: dest)
         }
         TransferManager.shared.run(jobs, kind: .copy, title: jobs.count == 1
-            ? "Duplicating “\(first.lastPathComponent)”" : "Duplicating \(jobs.count) items")
+            ? "Duplicating “\(first.lastPathComponent)”" : "Duplicating \(jobs.count) items",
+            recordAs: .duplicate)
     }
 
     /// Finder alias files ("name alias") next to each item.
     static func makeAlias(_ urls: [URL]) {
+        var sources: [URL] = []
+        var created: [URL] = []
         for url in urls {
             let dest = FileNaming.uniqueURL(in: url.deletingLastPathComponent(), base: url.lastPathComponent, ext: "") { base, n in
                 n == 1 ? "\(base) alias" : "\(base) alias \(n)"
             }
-            perform {
+            if perform({
                 let data = try url.bookmarkData(options: .suitableForBookmarkFile,
                                                 includingResourceValuesForKeys: nil, relativeTo: nil)
                 try URL.writeBookmarkData(data, to: dest)
+            }) {
+                sources.append(url)
+                created.append(dest)
             }
+        }
+        if !created.isEmpty {
+            TrailManager.shared.record(.alias(sources: sources, created: created))
         }
     }
 
@@ -61,7 +70,9 @@ extension FileOps {
             n == 1 ? base : "\(base) \(n)"
         }
         let title = "Compressing " + (single ? "“\(base)”" : "\(urls.count) items")
-        TransferManager.shared.runTask(title: title) { flag in
+        TransferManager.shared.runTask(title: title, onSuccess: {
+            TrailManager.shared.record(.compress(sources: urls, archive: target))
+        }) { flag in
             if single {
                 try Ditto.run(["-c", "-k", "--sequesterRsrc", "--keepParent", first.path, target.path], output: target, flag: flag)
                 return
