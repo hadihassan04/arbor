@@ -108,6 +108,7 @@ final class AppRouter {
 @MainActor
 final class ModelHolder: ObservableObject {
     let model: CanvasModel
+    let chrome = WindowChromeState()
     weak var window: NSWindow?
 
     init() {
@@ -116,7 +117,8 @@ final class ModelHolder: ObservableObject {
     }
 }
 
-/// Captures the hosting NSWindow, installs its `PaneWindowController`, and saves the session on close.
+/// Captures the hosting NSWindow, installs its `PaneWindowController`, tracks full-screen
+/// presentation state for cohesive chrome theming, and saves the session on close.
 struct WindowReader: NSViewRepresentable {
     let holder: ModelHolder
 
@@ -132,44 +134,197 @@ struct WindowReader: NSViewRepresentable {
 
     final class ObserverView: NSView {
         weak var holder: ModelHolder?
-        nonisolated(unsafe) private var closeObserver: NSObjectProtocol?
+        nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+        nonisolated(unsafe) private var backstopObservers: [NSKeyValueObservation] = []
+        private var trackedBackstopIDs: Set<ObjectIdentifier> = []
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             super.viewWillMove(toWindow: newWindow)
-            if newWindow == nil { removeObserver() }
+            if newWindow == nil { removeObservers() }
         }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            removeObserver()
+            removeObservers()
             guard let w = window, let holder else { return }
             holder.window = w
-            // Let the desktop show through the glass canvas (see arborCanvasGround).
-            if #available(macOS 26, *) { w.isOpaque = false; w.backgroundColor = .clear }
+            w.titlebarAppearsTransparent = true
+            w.titlebarSeparatorStyle = .none
+            applyWindowSurface(w, isFullScreen: w.styleMask.contains(.fullScreen), holder: holder)
             PaneWindowController.install(in: w, model: holder.model)
-            // Re-insert after SwiftUI finishes wiring the window's responder chain.
-            DispatchQueue.main.async { [weak w, weak holder] in
-                if let w, let model = holder?.model { PaneWindowController.install(in: w, model: model) }
+            // Re-insert after SwiftUI finishes wiring the window's responder chain and split view.
+            DispatchQueue.main.async { [weak self, weak w, weak holder] in
+                guard let w, let holder else { return }
+                self?.configureSplitViewLayout(in: w)
+                if w.styleMask.contains(.fullScreen) {
+                    self?.clearFullScreenToolbarBackstops()
+                }
+                PaneWindowController.install(in: w, model: holder.model)
             }
-            closeObserver = NotificationCenter.default.addObserver(
+            let nc = NotificationCenter.default
+            observers.append(nc.addObserver(
                 forName: NSWindow.willCloseNotification, object: w, queue: .main
             ) { [weak self, weak holder] _ in
                 MainActor.assumeIsolated {
                     if let model = holder?.model { AppRouter.shared.saveSession(preferring: model) }
-                    self?.removeObserver()
+                    self?.removeObservers()
+                }
+            })
+            for name in [NSWindow.willEnterFullScreenNotification, NSWindow.didEnterFullScreenNotification] {
+                observers.append(nc.addObserver(forName: name, object: w, queue: .main) { [weak self, weak w, weak holder] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let w, let holder else { return }
+                        self.applyWindowSurface(w, isFullScreen: true, holder: holder)
+                        self.clearFullScreenToolbarBackstops()
+                        DispatchQueue.main.async { [weak self, weak w] in
+                            guard let self, let w else { return }
+                            self.configureSplitViewLayout(in: w)
+                            self.clearFullScreenToolbarBackstops()
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                            self?.clearFullScreenToolbarBackstops()
+                        }
+                    }
+                })
+            }
+            for name in [NSWindow.willExitFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+                observers.append(nc.addObserver(forName: name, object: w, queue: .main) { [weak self, weak w, weak holder] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let w, let holder else { return }
+                        self.clearBackstopObservers()
+                        self.applyWindowSurface(w, isFullScreen: false, holder: holder)
+                        DispatchQueue.main.async { [weak self, weak w] in
+                            if let w { self?.configureSplitViewLayout(in: w) }
+                        }
+                    }
+                })
+            }
+            for name in [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification] {
+                observers.append(nc.addObserver(forName: name, object: w, queue: .main) { [weak self, weak w] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let w, w.styleMask.contains(.fullScreen) else { return }
+                        self.clearFullScreenToolbarBackstops()
+                    }
+                })
+            }
+            observers.append(nc.addObserver(
+                forName: NSSplitView.didResizeSubviewsNotification, object: nil, queue: .main
+            ) { [weak self, weak w] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let w, w.styleMask.contains(.fullScreen) else { return }
+                    self.clearFullScreenToolbarBackstops()
+                }
+            })
+        }
+
+        private func applyWindowSurface(_ w: NSWindow, isFullScreen: Bool, holder: ModelHolder) {
+            if holder.chrome.isFullScreen != isFullScreen {
+                holder.chrome.isFullScreen = isFullScreen
+            }
+            w.titlebarAppearsTransparent = true
+            w.titlebarSeparatorStyle = .none
+            configureSplitViewLayout(in: w)
+            if #available(macOS 26, *) {
+                // Keep the frosted behind-window glass canvas across both windowed and full-screen modes.
+                w.isOpaque = false
+                w.backgroundColor = .clear
+            } else {
+                w.isOpaque = true
+                w.backgroundColor = .arborCanvas
+            }
+            if isFullScreen {
+                clearFullScreenToolbarBackstops()
+            }
+        }
+
+        private func configureSplitViewLayout(in window: NSWindow) {
+            configureSplitViewItems(in: window.contentViewController)
+            configureSplitViews(in: window.contentView)
+        }
+
+        private func configureSplitViewItems(in vc: NSViewController?) {
+            guard let vc else { return }
+            if let split = vc as? NSSplitViewController {
+                for item in split.splitViewItems {
+                    item.allowsFullHeightLayout = true
+                    item.titlebarSeparatorStyle = .none
+                }
+            }
+            for child in vc.children {
+                configureSplitViewItems(in: child)
+            }
+        }
+
+        private func configureSplitViews(in view: NSView?) {
+            guard let view else { return }
+            if let splitView = view as? NSSplitView,
+               let split = splitView.delegate as? NSSplitViewController {
+                for item in split.splitViewItems {
+                    item.allowsFullHeightLayout = true
+                    item.titlebarSeparatorStyle = .none
+                }
+            }
+            for sub in view.subviews {
+                configureSplitViews(in: sub)
+            }
+        }
+
+        /// In native full-screen mode, AppKit places an auxiliary `NSToolbarFullScreenWindow`
+        /// over the top 52 pt with an opaque `NSOpaqueBackstop` layer behind the detail toolbar,
+        /// which covers the frosted dotted canvas. Clearing that backstop lets the toolbar pills
+        /// and title float directly over the canvas, matching the non-full-screen UI.
+        private func clearFullScreenToolbarBackstops() {
+            for win in NSApp.windows where String(describing: type(of: win)).contains("ToolbarFullScreen") {
+                if let rootLayer = win.contentView?.layer {
+                    hideBackstopLayers(in: rootLayer)
                 }
             }
         }
 
-        private func removeObserver() {
-            if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
-            closeObserver = nil
+        private func hideBackstopLayers(in layer: CALayer) {
+            if layer.name == "NSOpaqueBackstop" {
+                suppressBackstop(layer)
+                let id = ObjectIdentifier(layer)
+                if !trackedBackstopIDs.contains(id) {
+                    trackedBackstopIDs.insert(id)
+                    backstopObservers.append(layer.observe(\.isHidden, options: [.new]) { [weak self] _, _ in
+                        MainActor.assumeIsolated { self?.clearFullScreenToolbarBackstops() }
+                    })
+                    backstopObservers.append(layer.observe(\.opacity, options: [.new]) { [weak self] _, _ in
+                        MainActor.assumeIsolated { self?.clearFullScreenToolbarBackstops() }
+                    })
+                }
+            }
+            for sub in layer.sublayers ?? [] {
+                hideBackstopLayers(in: sub)
+            }
+        }
+
+        private func suppressBackstop(_ layer: CALayer) {
+            if !layer.isHidden { layer.isHidden = true }
+            if layer.opacity != 0 { layer.opacity = 0 }
+            if layer.backgroundColor != nil { layer.backgroundColor = nil }
+        }
+
+        private func clearBackstopObservers() {
+            for obs in backstopObservers { obs.invalidate() }
+            backstopObservers.removeAll()
+            trackedBackstopIDs.removeAll()
+        }
+
+        private func removeObservers() {
+            clearBackstopObservers()
+            let nc = NotificationCenter.default
+            for obs in observers { nc.removeObserver(obs) }
+            observers.removeAll()
         }
 
         deinit {
-            if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+            for obs in backstopObservers { obs.invalidate() }
+            let nc = NotificationCenter.default
+            for obs in observers { nc.removeObserver(obs) }
         }
     }
 }

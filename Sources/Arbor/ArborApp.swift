@@ -14,6 +14,9 @@ struct ArborApp: App {
         WindowGroup("Arbor", id: "main") {
             ContentView()
                 .frame(minWidth: 720, minHeight: 480)
+                .containerBackground(for: .window) {
+                    ArborWindowGround()
+                }
         }
         .windowToolbarStyle(.unified(showsTitle: true))
         .handlesExternalEvents(matching: [])

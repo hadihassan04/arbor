@@ -4,20 +4,42 @@ import SwiftUI
 
 struct StatusBar: View {
     let model: CanvasModel
+    @Environment(WindowChromeState.self) private var chrome
 
     var body: some View {
         HStack(spacing: 12) {
             Text(selectionText)
+                .contentTransition(.numericText())
             Spacer()
-            if let index = SearchController.shared.statusBarText { Text(index) }
-            if let free = freeSpace { Text("\(free) free") }
+            if let index = SearchController.shared.statusBarText {
+                Text(index)
+                    .transition(.opacity)
+            }
+            if let free = freeSpace {
+                Text("\(free) free")
+                    .contentTransition(.numericText())
+            }
             Text("\(model.graph.count) panes")
+                .contentTransition(.numericText(value: Double(model.graph.count)))
         }
         .font(.caption)
+        .monospacedDigit()
         .foregroundStyle(.secondary)
         .padding(.horizontal, 12)
         .frame(height: 24)
-        .background(.bar)
+        .animation(ArborMotion.micro, value: model.graph.count)
+        .background { statusBarBackground }
+    }
+
+    @ViewBuilder
+    private var statusBarBackground: some View {
+        if chrome.isFullScreen {
+            FrostedChromeGround()
+        } else if #available(macOS 26, *) {
+            Rectangle().fill(.ultraThinMaterial)
+        } else {
+            Rectangle().fill(.bar)
+        }
     }
 
     private var selectionText: String {
