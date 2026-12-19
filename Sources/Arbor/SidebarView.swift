@@ -117,6 +117,8 @@ struct SidebarView: View {
     let model: CanvasModel
     private let library = WorkspaceLibrary.shared
     private let store = SidebarStore.shared
+    @Environment(WindowChromeState.self) private var chrome
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let activeRootURL = activeRoot.flatMap { model.graph[$0]?.url.standardizedFileURL }
@@ -163,6 +165,10 @@ struct SidebarView: View {
                         .help(pane.url.path)
                     }
                 }
+                SidebarRow(title: "Open Folder…", symbol: "folder.badge.plus", secondary: true) {
+                    openFolder()
+                }
+                .help("Open a folder as another root on the canvas")
             }
             Section("Favorites") {
                 ForEach(store.favorites) { row($0, current: activeRootURL) }
@@ -172,6 +178,14 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(chrome.isFullScreen ? .hidden : .automatic)
+        .background {
+            if chrome.isFullScreen {
+                FrostedChromeGround()
+                    .ignoresSafeArea()
+            }
+        }
+        .animation(ArborMotion.resolve(ArborMotion.viewSwitch, reduceMotion: reduceMotion), value: model.graph.roots)
         .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
             UpdateButton()
                 .animation(.spring(duration: 0.35, bounce: 0.2), value: Updater.shared.phase)
@@ -189,6 +203,15 @@ struct SidebarView: View {
                                        initial: model.workspaceName ?? "") else { return }
         library.add(model.snapshot(name: name))
         model.workspaceName = name
+    }
+
+    private func openFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls { model.openRoot(url, replacing: false) }
     }
 
     private func row(_ loc: SidebarLocation, current: URL?) -> some View {
@@ -271,6 +294,7 @@ struct SidebarRow: View {
 struct SidebarRowStyle: ButtonStyle {
     let isCurrent: Bool
     let hovered: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -278,7 +302,9 @@ struct SidebarRowStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Self.fill(current: isCurrent, hovered: hovered, pressed: configuration.isPressed))
             }
-            .animation(configuration.isPressed ? nil : .easeOut(duration: 0.18), value: configuration.isPressed)
+            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.985 : 1.0)
+            .animation(ArborMotion.micro, value: isCurrent)
+            .animation(configuration.isPressed ? nil : .easeOut(duration: 0.16), value: configuration.isPressed)
     }
 
     static func fill(current: Bool, hovered: Bool, pressed: Bool) -> Color {
